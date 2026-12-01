@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -28,9 +29,27 @@ class PendingTaskerAction {
   final String action;
 }
 
+/// Matches TaskerActionRunner.DEFAULT_TIMEOUT_MS. Tasker has reported a timeout
+/// by then, so an older request must never actuate.
+const Duration taskerActionTtl = Duration(seconds: 120);
+
+/// Entries are `<epochMillis>:<action>`, so the issue time lands in the same
+/// atomic write as the action.
 Future<bool> persistTaskerAction(String requestId, String action) async {
   final prefs = await SharedPreferences.getInstance();
-  return prefs.setString(pendingTaskerActionKey(requestId), action);
+  final entry = "${clock.now().millisecondsSinceEpoch}:$action";
+  return prefs.setString(pendingTaskerActionKey(requestId), entry);
+}
+
+/// The action of an entry issued within [taskerActionTtl]; null when it is
+/// expired, future-dated or has no issue time.
+String? freshTaskerAction(String? entry) {
+  final separator = entry?.indexOf(':') ?? -1;
+  final issuedAt = separator < 0 ? null : int.tryParse(entry!.substring(0, separator));
+  if (issuedAt == null) return null;
+  final age = clock.now().millisecondsSinceEpoch - issuedAt;
+  if (age < 0 || age > taskerActionTtl.inMilliseconds) return null;
+  return entry!.substring(separator + 1);
 }
 
 Future<List<PendingTaskerAction>> pendingTaskerActions(SharedPreferences prefs) async {
@@ -38,8 +57,13 @@ Future<List<PendingTaskerAction>> pendingTaskerActions(SharedPreferences prefs) 
   final actions = <PendingTaskerAction>[];
   for (final key in prefs.getKeys()) {
     if (!key.startsWith(pendingTaskerActionPrefix)) continue;
-    final action = prefs.getString(key);
-    if (action == null) continue;
+    final action = freshTaskerAction(prefs.getString(key));
+    if (action == null) {
+      // Restoring an unissued request keeps its issue time, so removal cannot
+      // race a request that is still live.
+      await prefs.remove(key);
+      continue;
+    }
     actions.add(PendingTaskerAction(key.substring(pendingTaskerActionPrefix.length), action));
   }
   actions.sort((a, b) => a.requestId.compareTo(b.requestId));

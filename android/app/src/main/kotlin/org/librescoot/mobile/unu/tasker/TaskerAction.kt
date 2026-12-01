@@ -149,7 +149,8 @@ object TaskerActionRunner {
 
     /** A backstop for the Dart side never answering at all, not a judgement on how
      *  long the scooter may take: it sits above a cold start plus a 30s BLE
-     *  connect timeout plus confirmation. */
+     *  connect timeout plus confirmation. `taskerActionTtl` in tasker_bridge.dart
+     *  must match: Dart drops requests older than this. */
     const val DEFAULT_TIMEOUT_MS = 120_000L
 
     const val RESULT_OK = "ok"

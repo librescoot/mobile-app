@@ -1,3 +1,5 @@
+// ignore: depend_on_referenced_packages
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:unustasis/background/tasker_bridge.dart';
@@ -49,6 +51,25 @@ void main() {
     expect(pending.map((request) => '${request.requestId}:${request.action}'), ['req-1:lock', 'req-2:unlock']);
   });
 
+  test('expired and untimed Tasker requests are dropped instead of returned', () {
+    fakeAsync((time) {
+      late SharedPreferences prefs;
+      SharedPreferences.getInstance().then((value) => prefs = value);
+      time.flushMicrotasks();
+      persistTaskerAction('req-1', 'lock');
+      prefs.setString(pendingTaskerActionKey('req-0'), 'openseat');
+      time.elapse(taskerActionTtl + const Duration(seconds: 1));
+      persistTaskerAction('req-2', 'unlock');
+      time.flushMicrotasks();
+      late List<PendingTaskerAction> pending;
+      pendingTaskerActions(prefs).then((value) => pending = value);
+      time.flushMicrotasks();
+      expect(pending.map((request) => '${request.requestId}:${request.action}'), ['req-2:unlock']);
+      expect(
+          prefs.getKeys().where((key) => key.startsWith(pendingTaskerActionPrefix)), [pendingTaskerActionKey('req-2')]);
+    });
+  });
+
   test('dropAndReport removes only its Tasker request and publishes the result', () async {
     final prefs = await SharedPreferences.getInstance();
     await persistTaskerAction('req-1', 'lock');
@@ -59,7 +80,7 @@ void main() {
     await dropAndReport('req-1', taskerResultNoScooterSaved);
 
     expect(prefs.getString(pendingTaskerActionKey('req-1')), isNull);
-    expect(prefs.getString(pendingTaskerActionKey('req-2')), 'unlock');
+    expect(freshTaskerAction(prefs.getString(pendingTaskerActionKey('req-2'))), 'unlock');
     expect(prefs.getBool('pendingWidgetAction'), true);
     expect(prefs.getString('pendingWidgetActionName'), 'openseat');
     expect(prefs.getString('${taskerResultPrefix}req-1')!.split(':').last, taskerResultNoScooterSaved);

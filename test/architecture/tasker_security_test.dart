@@ -49,7 +49,7 @@ void main() {
   test('Tasker requests use independent atomic preference entries', () {
     final bridge = source('lib/background/tasker_bridge.dart');
     expect(bridge, contains('const String pendingTaskerActionPrefix = "pendingTaskerAction."'));
-    expect(bridge, contains('prefs.setString(pendingTaskerActionKey(requestId), action)'));
+    expect(bridge, contains('prefs.setString(pendingTaskerActionKey(requestId), entry)'));
     expect(bridge, isNot(contains('pendingWidgetActionRequestId')));
   });
 }

@@ -931,6 +931,46 @@ void main() {
     });
   }
 
+  for (final (age, issues) in [(const Duration(seconds: 119), true), (const Duration(seconds: 121), false)]) {
+    test('deferred Tasker unlock ${issues ? 'is retried' : 'expires'} ${age.inSeconds} s after the request', () {
+      fakeAsync((time) {
+        final h = _WidgetHarness(holdA: true);
+        h.service.setManualConnectionTarget('A');
+        h.service.connectToScooterId('A', automatic: true);
+        time.flushMicrotasks();
+        persistTaskerAction('tasker-1', 'unlock');
+        time.flushMicrotasks();
+        background.executeWidgetAction('unlock', requestId: 'tasker-1');
+        time.flushMicrotasks();
+        h.a.connection.complete();
+        time.flushMicrotasks();
+        expect(h.service.connected, isTrue);
+        expect(h.writes('A'), isEmpty);
+        time.elapse(age);
+        background.executeWidgetAction('unlock', requestId: 'tasker-1');
+        time.flushMicrotasks();
+        expect(h.writes('A'), issues ? ['scooter:state unlock'] : isEmpty);
+        late List<PendingTaskerAction> remaining;
+        SharedPreferences.getInstance().then(pendingTaskerActions).then((pending) => remaining = pending);
+        time.flushMicrotasks();
+        expect(remaining, isEmpty);
+        h.dispose();
+        time.elapse(const Duration(seconds: 10));
+      });
+    });
+  }
+
+  test('Tasker request without an issue time is never executed', () async {
+    final h = _WidgetHarness();
+    addTearDown(h.dispose);
+    h.service.setManualConnectionTarget('A');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(pendingTaskerActionKey('tasker-1'), 'unlock');
+    await background.executeWidgetAction('unlock', requestId: 'tasker-1');
+    expect(h.requests, isEmpty);
+    expect(h.writes('A'), isEmpty);
+  });
+
   test('widget request without an issue time is never executed', () async {
     final h = _WidgetHarness();
     addTearDown(h.dispose);
@@ -1049,7 +1089,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
     await h.expectPending(null);
-    expect(prefs.getString(pendingTaskerActionKey('tasker-1')), 'openseat');
+    expect(freshTaskerAction(prefs.getString(pendingTaskerActionKey('tasker-1'))), 'openseat');
 
     await background.executeWidgetAction('openseat', requestId: 'tasker-1');
     await prefs.reload();

@@ -172,7 +172,7 @@ bool _matchesPendingAction(SharedPreferences prefs, String actionName, String? r
     ? prefs.getBool("pendingWidgetAction") == true &&
         prefs.getString("pendingWidgetActionName") == actionName &&
         pendingWidgetActionFresh(prefs)
-    : prefs.getString(pendingTaskerActionKey(requestId)) == actionName;
+    : freshTaskerAction(prefs.getString(pendingTaskerActionKey(requestId))) == actionName;
 
 /// Connects to the scooter if needed, then performs the given action.
 /// Handles foreground promotion, scanning UI, and post-action cleanup.
@@ -192,6 +192,7 @@ Future<void> executeWidgetAction(String actionName, {String? requestId}) async {
     // All producers persist first. A delayed invoke after a successful action
     // must not replay an already consumed slot (or an unrelated action name).
     if (!matchesRequest()) return;
+    final taskerEntry = requestId == null ? null : prefs.getString(pendingTaskerActionKey(requestId));
 
     if (scooterService.connectionsPaused) {
       await scooterService.setConnectionsPaused(false, publish: false);
@@ -290,7 +291,9 @@ Future<void> executeWidgetAction(String actionName, {String? requestId}) async {
         mayHaveIssued = false;
       }
     } finally {
-      if (!mayHaveIssued) await _restoreUnissuedWidgetAction(prefs, actionName, requestId: requestId);
+      if (!mayHaveIssued) {
+        await _restoreUnissuedWidgetAction(prefs, actionName, requestId: requestId, taskerEntry: taskerEntry);
+      }
     }
   } catch (e, stack) {
     log.severe("Action '$actionName' failed", e, stack);
@@ -336,12 +339,14 @@ Future<void> _restoreUnissuedWidgetAction(
   SharedPreferences prefs,
   String actionName, {
   String? requestId,
+  String? taskerEntry,
 }) async {
   try {
     await prefs.reload();
     if (requestId != null) {
       final key = pendingTaskerActionKey(requestId);
-      if (!prefs.containsKey(key) && !await prefs.setString(key, actionName)) {
+      // The original entry keeps its issue time and therefore its expiry.
+      if (!prefs.containsKey(key) && !await prefs.setString(key, taskerEntry!)) {
         throw StateError("Unissued Tasker action was not restored");
       }
       return;
