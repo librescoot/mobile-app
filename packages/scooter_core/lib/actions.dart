@@ -84,7 +84,10 @@ class ActionSettings {
       this.autoUnlockAmbiguous = false,
       this.autoUnlockPaused = false});
   final bool openSeatOnUnlock, hazardLocking, warnOfUnlockedHandlebars;
-  final bool autoUnlock, optionalAuth;
+  final bool autoUnlock;
+
+  /// True once phone authentication has passed, or when it is not enabled.
+  final bool optionalAuth;
   final int autoUnlockThreshold;
 
   /// Proximity unlocking is held back by a user pause or a foreground grace.

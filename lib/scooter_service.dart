@@ -152,7 +152,7 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   /// Set while the proximity countdown runs. The button fills for that window.
   DateTime? _keylessPendingSince;
 
-  // Passthrough for optionalAuth (used by home_screen for biometrics)
+  // True once biometrics passed or when they are disabled; set by home_screen.
   bool get optionalAuth => settings.optionalAuth;
   set optionalAuth(bool value) => settings.optionalAuth = value;
 
@@ -285,7 +285,7 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
       final request = CompanionRequest.fromJson(json);
       if (!request.validAt(DateTime.now().millisecondsSinceEpoch)) return 'expired';
       if (demoMode || !connected || currentScooterId != request.scooterId) return 'unavailable';
-      if (optionalAuth && request.action != 'refresh') return 'phoneAuthRequired';
+      if (!optionalAuth && request.action != 'refresh') return 'phoneAuthRequired';
       return await _liveActions.executeCompanion(request);
     } on FormatException {
       return 'invalid';

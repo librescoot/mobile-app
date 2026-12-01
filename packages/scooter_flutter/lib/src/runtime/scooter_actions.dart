@@ -161,7 +161,7 @@ class ScooterActions {
                 (request.expiresAt - DateTime.now().millisecondsSinceEpoch)
                     .clamp(0, 15000)));
     if (target.connection.id != request.scooterId) return 'unavailable';
-    if (target.settings.optionalAuth && request.action != 'refresh') {
+    if (!target.settings.optionalAuth && request.action != 'refresh') {
       return 'phoneAuthRequired';
     }
     if (request.action != 'refresh') cancelAutoUnlock();
@@ -199,7 +199,7 @@ class ScooterActions {
               onWriteIssued: () => issued = true,
               isCurrent: () =>
                   current() &&
-                  !settings().optionalAuth &&
+                  settings().optionalAuth &&
                   request.validAt(DateTime.now().millisecondsSinceEpoch))),
     );
     final result = await executor.execute(request);

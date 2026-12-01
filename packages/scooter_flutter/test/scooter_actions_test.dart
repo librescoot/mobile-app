@@ -287,7 +287,10 @@ void main() {
     final h = Harness(FakeAsync());
     await settleTransport();
     h.settings = const ActionSettings(
-        autoUnlock: true, hazardLocking: true, openSeatOnUnlock: true);
+        autoUnlock: true,
+        hazardLocking: true,
+        openSeatOnUnlock: true,
+        optionalAuth: true);
     var state = 'parked';
     var read = 0;
     h.wire.onRead =
@@ -301,24 +304,52 @@ void main() {
     expect(h.effects.events.single.kind, EventType.lock);
     h.dispose();
   });
-  test('companion respects phone authentication and exact target', () async {
+  test('companion refuses actuation until phone authentication is satisfied',
+      () async {
     final h = Harness(FakeAsync());
     await settleTransport();
     h.trace.clear();
+    for (final action in ['lock', 'unlock', 'openSeat']) {
+      expect(await h.actions.executeCompanion(companionRequest(action)),
+          'phoneAuthRequired');
+    }
+    expect(h.trace, isEmpty);
     h.settings = const ActionSettings(optionalAuth: true);
-    expect(await h.actions.executeCompanion(companionRequest('unlock')),
-        'phoneAuthRequired');
-    h.settings = const ActionSettings();
     expect(
         await h.actions.executeCompanion(companionRequest('unlock', id: 'B')),
         'unavailable');
     expect(h.trace, isEmpty);
+    var state = 'stand-by';
+    var read = 0;
+    h.wire.onRead =
+        () async => ascii.encode(read++ % 2 == 0 ? state : 'closed');
+    h.wire.onWrite = (_) async => state = 'parked';
+    expect(await h.actions.executeCompanion(companionRequest('unlock')),
+        'confirmed');
+    expect(h.trace.where((line) => line.contains('scooter:')),
+        ['A:scooter:state unlock']);
+    h.dispose();
+  });
+  test('companion does not write after phone authentication is revoked',
+      () async {
+    final h = Harness(FakeAsync());
+    await settleTransport();
+    h.settings = const ActionSettings(optionalAuth: true);
+    var read = 0;
+    h.wire.onRead = () async {
+      h.settings = const ActionSettings();
+      return ascii.encode(read++ % 2 == 0 ? 'stand-by' : 'closed');
+    };
+    await h.actions.executeCompanion(companionRequest('unlock'));
+    expect(h.trace.where((line) => line.contains('scooter:')), isEmpty);
+    expect(h.effects.events, isEmpty);
     h.dispose();
   });
   test('companion does not retarget after an encrypted preflight read',
       () async {
     final h = Harness(FakeAsync());
     await settleTransport();
+    h.settings = const ActionSettings(optionalAuth: true);
     h.wire.onRead = () async {
       h.device.drop();
       return ascii.encode('stand-by');
@@ -332,6 +363,7 @@ void main() {
       () async {
     final h = Harness(FakeAsync());
     await settleTransport();
+    h.settings = const ActionSettings(optionalAuth: true);
     var read = 0;
     h.wire.onRead =
         () async => ascii.encode(read++ % 2 == 0 ? 'stand-by' : 'closed');
