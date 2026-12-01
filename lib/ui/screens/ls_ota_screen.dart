@@ -343,6 +343,13 @@ class _LsOtaScreenState extends State<LsOtaScreen> {
                 title: Text(FlutterI18n.translate(context, 'ls_ota_awaiting_confirmation',
                     translationParams: {'scooter': context.read<ScooterService>().updateTargetName ?? _updates.targetId ?? ''})),
               ),
+            // Asks the reconnected scooter for the install status again.
+            if (_updates.canRecheckInstall)
+              ListTile(
+                leading: const Icon(Icons.refresh),
+                title: Text(FlutterI18n.translate(context, "ls_ota_check_again")),
+                onTap: _updates.busy ? null : () => _refresh(),
+              ),
             _progressBar(_transfer.installPercent / 100),
             _closableNote(),
           ],

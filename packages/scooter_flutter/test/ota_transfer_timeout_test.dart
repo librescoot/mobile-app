@@ -243,6 +243,47 @@ void main() {
       expect(clock.nonPeriodicTimerCount, 0);
     });
   });
+  test('recovering a lost-link install retries the STATUS query', () async {
+    await timed((clock) async {
+      h.control.onWrite = (v) async {
+        if (v[0] == 1) {
+          h.status.values.add([0x81, 1, 0, 0, 0, 0, 2, 0, 1, 240, 0]);
+        }
+        if (v[0] == 3) {
+          h.status.values.add([0x83, 0]);
+          Timer(const Duration(milliseconds: 10), h.device.drop);
+        }
+      };
+      clock.run((_) => h.run()).catchError((_) {});
+      await pump(clock);
+      clock.elapse(const Duration(milliseconds: 50));
+      await pump(clock);
+      expect(h.transfer.awaitingReconnect, true);
+
+      h.device.live = true;
+      var queries = 0;
+      h.control.onWrite = (_) async {
+        if (++queries == 3) h.status.values.add([0x84, 2, 100, 0]);
+      };
+      bool? adopted;
+      clock
+          .run((_) => h.transfer.syncFromScooter(h.device, h.repo))
+          .then((v) => adopted = v);
+      await pump(clock);
+      clock.elapse(const Duration(seconds: 4));
+      await pump(clock);
+      expect(queries, 2);
+      expect(adopted, null);
+      clock.elapse(const Duration(seconds: 4));
+      await pump(clock);
+      expect(queries, 3);
+      expect(adopted, true);
+      expect(h.transfer.state, OtaTransferState.pendingReboot);
+      expect(h.transfer.awaitingReconnect, false);
+      expect(h.status.values.hasListener, false);
+      expect(clock.nonPeriodicTimerCount, 0);
+    });
+  });
   test('STATUS query four-second timeout releases its observation', () async {
     await timed((clock) async {
       h.control.onWrite = (_) async {};

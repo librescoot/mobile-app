@@ -155,6 +155,11 @@ class UpdateController extends ChangeNotifier {
 
   bool get otaAvailable => otaAvailability == OtaAvailability.ready;
 
+  /// Whether [refresh] can ask the reconnected target scooter again for the
+  /// status of an install whose link was lost.
+  bool get canRecheckInstall =>
+      transfer.awaitingReconnect && otaAvailable && _connection?.id == targetId;
+
   void _changed() {
     if (_disposed) return;
     // Mirror the live transfer into the entry it belongs to, so the queue shows

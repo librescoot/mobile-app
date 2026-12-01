@@ -825,14 +825,22 @@ class OtaTransferService extends ChangeNotifier {
       } catch (_) {}
     }
 
+    // Confirming a lost-link install is worth a few tries; an ordinary
+    // screen-open probe is not.
     OtaInstallProgress? probe;
-    try {
-      probe = await _request<OtaInstallProgress>(
-          messages.stream,
-          () => ctrlChar.write(OtaProtocol.encodeStatusReq()),
-          const Duration(seconds: 4));
-    } catch (e) {
-      log.warning("OTA status query failed: $e");
+    final attempts = recovering ? 3 : 1;
+    for (var attempt = 0; probe == null && attempt < attempts; attempt++) {
+      if (_disposed || isCurrent?.call() == false || scooter.isDisconnected) {
+        break;
+      }
+      try {
+        probe = await _request<OtaInstallProgress>(
+            messages.stream,
+            () => ctrlChar.write(OtaProtocol.encodeStatusReq()),
+            const Duration(seconds: 4));
+      } catch (e) {
+        log.warning("OTA status query failed (attempt ${attempt + 1}): $e");
+      }
     }
 
     // The scooter retains the last phase indefinitely, so a stale success or
