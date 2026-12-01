@@ -142,7 +142,7 @@ void _disableScanning({bool stopService = false}) {
 
 /// Checks SharedPreferences for a pending widget action that was persisted
 /// but never executed (e.g. because invoke() was lost).  Called from the
-/// scooterService listener and the rescan timer as a fallback.
+/// rescan timer as a fallback.
 Future<void> _checkPendingWidgetAction() async {
   if (_widgetActionInProgress) return;
   try {
@@ -159,7 +159,7 @@ Future<void> _checkPendingWidgetAction() async {
 
 Future<({String actionName, String? requestId})?> _nextPendingAction(SharedPreferences prefs) async {
   await prefs.reload();
-  if (prefs.getBool("pendingWidgetAction") == true) {
+  if (prefs.getBool("pendingWidgetAction") == true && pendingWidgetActionFresh(prefs)) {
     final actionName = prefs.getString("pendingWidgetActionName");
     if (actionName != null) return (actionName: actionName, requestId: null);
   }
@@ -169,7 +169,9 @@ Future<({String actionName, String? requestId})?> _nextPendingAction(SharedPrefe
 }
 
 bool _matchesPendingAction(SharedPreferences prefs, String actionName, String? requestId) => requestId == null
-    ? prefs.getBool("pendingWidgetAction") == true && prefs.getString("pendingWidgetActionName") == actionName
+    ? prefs.getBool("pendingWidgetAction") == true &&
+        prefs.getString("pendingWidgetActionName") == actionName &&
+        pendingWidgetActionFresh(prefs)
     : prefs.getString(pendingTaskerActionKey(requestId)) == actionName;
 
 /// Connects to the scooter if needed, then performs the given action.
@@ -591,11 +593,6 @@ void onStart(ServiceInstance service) async {
     );
     if (backgroundScanEnabled) {
       updateNotification();
-    }
-    // Fallback: pick up widget actions whose invoke() was lost
-    // (e.g. Dart isolate was suspended when the widget tap arrived).
-    if (scooterService.connected) {
-      _checkPendingWidgetAction();
     }
   });
 

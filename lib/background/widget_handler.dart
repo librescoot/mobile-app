@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:home_widget/home_widget.dart';
@@ -65,6 +66,25 @@ void setupWidget() {
 }
 
 String widgetTaskID = "org.librescoot.mobile.unu.widget_refresh";
+
+/// A widget or notification tap expires shortly after it was made, so a request
+/// that failed out of range cannot actuate on a later reconnect.
+const Duration pendingWidgetActionTtl = Duration(seconds: 60);
+const String pendingWidgetActionIssuedAtKey = "pendingWidgetActionIssuedAt";
+
+/// Name first: a consumer reading between writes must never see an old name
+/// with a fresh timestamp.
+Future<bool> persistPendingWidgetAction(SharedPreferences prefs, String action) async =>
+    await prefs.setString("pendingWidgetActionName", action) &&
+    await prefs.setInt(pendingWidgetActionIssuedAtKey, clock.now().millisecondsSinceEpoch) &&
+    await prefs.setBool("pendingWidgetAction", true);
+
+bool pendingWidgetActionFresh(SharedPreferences prefs) {
+  final issuedAt = prefs.getInt(pendingWidgetActionIssuedAtKey);
+  if (issuedAt == null) return false;
+  final age = clock.now().millisecondsSinceEpoch - issuedAt;
+  return age >= 0 && age <= pendingWidgetActionTtl.inMilliseconds;
+}
 
 Future<void> clearPendingWidgetAction() async {
   final prefs = await SharedPreferences.getInstance();
@@ -319,8 +339,7 @@ FutureOr<void> backgroundCallback(Uri? data) async {
         final prefs = await SharedPreferences.getInstance();
         // Widget actions retain their compatibility slot; Tasker requests use
         // independent single-key entries and cannot replace this payload.
-        await prefs.setString("pendingWidgetActionName", action);
-        await prefs.setBool("pendingWidgetAction", true);
+        await persistPendingWidgetAction(prefs, action);
       }
     }
 

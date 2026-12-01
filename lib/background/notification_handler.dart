@@ -7,6 +7,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../background/bg_service.dart';
 import '../background/background_i18n.dart';
 import '../background/translate_static.dart';
+import '../background/widget_handler.dart';
 
 // Notification identifiers
 const notificationChannelId = 'unu_foreground';
@@ -137,8 +138,7 @@ Future<void> notificationTapBackground(NotificationResponse notificationResponse
     // Same single pending slot as widget taps: persist before the fast-path
     // invoke so a delayed duplicate cannot replay an already consumed action.
     final prefs = await SharedPreferences.getInstance();
-    if (!await prefs.setString("pendingWidgetActionName", action!) ||
-        !await prefs.setBool("pendingWidgetAction", true)) {
+    if (!await persistPendingWidgetAction(prefs, action!)) {
       throw StateError("Pending notification action was not persisted");
     }
     FlutterBackgroundService().invoke(action);

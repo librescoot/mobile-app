@@ -11,6 +11,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:unustasis/background/bg_service.dart' as background;
 import 'package:unustasis/background/notification_handler.dart';
+import 'package:unustasis/background/widget_handler.dart';
 import 'package:unustasis/domain/saved_scooter.dart';
 import 'package:unustasis/domain/statistics_helper.dart';
 import 'package:unustasis/flutter/blue_plus_mockable.dart';
@@ -327,8 +328,7 @@ class _WidgetHarness {
   List<String> writes(String id) => ((id == 'A' ? repoA : repoB).commandCharacteristic as _Characteristic).writes;
   Future<void> pending(String name) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('pendingWidgetAction', true);
-    await prefs.setString('pendingWidgetActionName', name);
+    await persistPendingWidgetAction(prefs, name);
   }
 
   Future<void> expectPending(String? name) async {

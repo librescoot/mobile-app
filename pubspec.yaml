@@ -44,6 +44,7 @@ dependencies:
   flutter_blue_plus: ^1.34.5
   shared_preferences: ^2.2.2
   rxdart: ^0.28.0
+  clock: ^1.1.2
   fluttertoast: ^8.0.8
   flutter_i18n:
     git:

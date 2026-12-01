@@ -7,12 +7,14 @@ import 'package:shared_preferences_platform_interface/shared_preferences_platfor
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:unustasis/background/notification_handler.dart';
 import 'package:unustasis/background/tasker_bridge.dart';
+import 'package:unustasis/background/widget_handler.dart';
 import 'package:flutter/material.dart';
 import 'package:unustasis/background/bg_service.dart' as background;
 import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import 'package:unustasis/domain/statistics_helper.dart';
+import 'package:clock/clock.dart';
 // ignore: depend_on_referenced_packages
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_background_service_platform_interface/flutter_background_service_platform_interface.dart';
@@ -419,8 +421,7 @@ class _WidgetHarness {
   List<String> writes(String id) => ((id == 'A' ? repoA : repoB).commandCharacteristic as _Characteristic).writes;
   Future<void> pending(String name) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('pendingWidgetAction', true);
-    await prefs.setString('pendingWidgetActionName', name);
+    await persistPendingWidgetAction(prefs, name);
   }
 
   Future<void> expectPending(String? name) async {
@@ -538,7 +539,11 @@ void main() {
       final service = _Service(_Bluetooth(), _Storage(), {'A': a}, [], repo, []);
       background.scooterService = service;
       background.handleForegroundConnectionUpdate(service, {'manualConnectionTarget': 'A'});
-      SharedPreferences.setMockInitialValues({'pendingWidgetAction': true, 'pendingWidgetActionName': 'unlock'});
+      SharedPreferences.setMockInitialValues({
+        'pendingWidgetAction': true,
+        'pendingWidgetActionName': 'unlock',
+        pendingWidgetActionIssuedAtKey: clock.now().millisecondsSinceEpoch,
+      });
       background.executeWidgetAction('unlock');
       time.flushMicrotasks();
       final writes = (repo.commandCharacteristic as _Characteristic).writes.toList();
@@ -606,8 +611,7 @@ void main() {
         initializeRuntime: true, allowAutomaticActions: false);
     background.scooterService = service;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('pendingWidgetActionName', 'connect');
-    await prefs.setBool('pendingWidgetAction', true);
+    await persistPendingWidgetAction(prefs, 'connect');
     await background.executeWidgetAction('connect');
     expect(service.connected, isTrue);
     expect(service.state, ScooterState.standby);
@@ -624,8 +628,7 @@ void main() {
 
     // Explicit widget commands remain usable in the same temporary service.
     for (final action in ['unlock', 'lock', 'openseat']) {
-      await prefs.setString('pendingWidgetActionName', action);
-      await prefs.setBool('pendingWidgetAction', true);
+      await persistPendingWidgetAction(prefs, action);
       await background.executeWidgetAction(action);
     }
     expect((repo.commandCharacteristic as _Characteristic).writes,
@@ -809,8 +812,7 @@ void main() {
           initializeRuntime: true, allowAutomaticActions: false);
       background.scooterService = service;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('pendingWidgetActionName', 'connect');
-      await prefs.setBool('pendingWidgetAction', true);
+      await persistPendingWidgetAction(prefs, 'connect');
       var completed = false;
       final action = background.executeWidgetAction('connect').then((_) => completed = true);
       await tester.pump(const Duration(seconds: 5));
@@ -902,6 +904,43 @@ void main() {
     await h.expectPending('unlock');
     await background.executeWidgetAction('unlock');
     expect(h.writes('B'), ['scooter:state unlock']);
+  });
+
+  for (final (age, issues) in [(const Duration(seconds: 59), true), (const Duration(seconds: 61), false)]) {
+    test('deferred widget unlock ${issues ? 'is retried' : 'expires'} ${age.inSeconds} s after the tap', () {
+      fakeAsync((time) {
+        final h = _WidgetHarness(holdA: true);
+        h.service.setManualConnectionTarget('A');
+        h.service.connectToScooterId('A', automatic: true);
+        time.flushMicrotasks();
+        h.pending('unlock');
+        time.flushMicrotasks();
+        background.executeWidgetAction('unlock');
+        time.flushMicrotasks();
+        h.a.connection.complete();
+        time.flushMicrotasks();
+        expect(h.service.connected, isTrue);
+        expect(h.writes('A'), isEmpty);
+        time.elapse(age);
+        background.executeWidgetAction('unlock');
+        time.flushMicrotasks();
+        expect(h.writes('A'), issues ? ['scooter:state unlock'] : isEmpty);
+        h.dispose();
+        time.elapse(const Duration(seconds: 10));
+      });
+    });
+  }
+
+  test('widget request without an issue time is never executed', () async {
+    final h = _WidgetHarness();
+    addTearDown(h.dispose);
+    h.service.setManualConnectionTarget('A');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('pendingWidgetActionName', 'unlock');
+    await prefs.setBool('pendingWidgetAction', true);
+    await background.executeWidgetAction('unlock');
+    expect(h.requests, isEmpty);
+    expect(h.writes('A'), isEmpty);
   });
 
   test('connection failure before issuance retains matching widget request', () async {
@@ -1035,7 +1074,7 @@ void main() {
       expect(prefs.trace, ['pendingWidgetActionName']);
       prefs.nameWriteGate!.complete();
       await producer;
-      expect(prefs.trace, ['pendingWidgetActionName', 'pendingWidgetAction']);
+      expect(prefs.trace, ['pendingWidgetActionName', pendingWidgetActionIssuedAtKey, 'pendingWidgetAction']);
       await h.expectPending(action);
       expect(messages.updates.single['method'], action);
       await background.executeWidgetAction(action);
