@@ -45,6 +45,12 @@ class Preferences extends Fake implements SharedPreferencesAsync {
   }
 }
 
+// ignore: must_be_immutable
+class _FailingRemovePreferences extends Preferences {
+  @override
+  Future<void> remove(String key) async => throw StateError('disk');
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   // ActivityStore accepts preferences at construction; no plugin registration.
@@ -87,40 +93,80 @@ void main() {
     expect(locations, 2);
     expect(prefs.keys.toSet(), {'eventLogs', 'eventLoggingEnabled'});
   });
-  test('completion is enqueue-only and clear remains outside FIFO', () async {
+  test('completion is enqueue-only and clear waits for in-flight appends',
+      () async {
     prefs.gate = Completer<void>();
     await store.logEvent(eventType: EventType.lock);
     expect(prefs.logs, isEmpty);
-    await store.clearEventLogs();
+    var cleared = false;
+    final clear = store.clearEventLogs().then((_) => cleared = true);
+    await Future<void>.delayed(Duration.zero);
+    expect(cleared, isFalse);
     prefs.gate!.complete();
+    await clear;
     await store.pendingWrites;
-    expect(prefs.logs, hasLength(1));
-  });
-  test('write failures poison the queue even if caller observes pendingWrites',
-      () async {
-    prefs.failure = StateError('disk');
-    final first = store.logEvent(eventType: EventType.lock);
-    await expectLater(store.pendingWrites, throwsStateError);
-    await first;
-    prefs.failure = null;
-    final next = store.logEvent(eventType: EventType.unlock);
-    await expectLater(store.pendingWrites, throwsStateError);
-    await next;
     expect(prefs.logs, isEmpty);
-    expect(locations, 1);
+  });
+  test('a failed write does not block later writes', () async {
+    prefs.failure = StateError('disk');
+    await store.logEvent(eventType: EventType.lock);
+    await store.pendingWrites;
+    expect(prefs.logs, isEmpty);
+    prefs.failure = null;
+    await store.logEvent(eventType: EventType.unlock);
+    await store.pendingWrites;
+    expect((await store.getEventLogs()).map((e) => e.eventType),
+        [EventType.unlock]);
+    expect(locations, 2);
+  });
+  test('a failed clear reports its failure and does not block later writes',
+      () async {
+    final failing = _FailingRemovePreferences();
+    store = ActivityStore(
+        preferences: failing,
+        checkLocationPermission: () async => false,
+        readLocation: () async => null,
+        locationFailed: errors.add);
+    await expectLater(store.clearEventLogs(), throwsStateError);
+    await store.logEvent(eventType: EventType.lock);
+    await store.pendingWrites;
+    expect(failing.logs, hasLength(1));
+  });
+  test('the log keeps only the newest maxEventLogs entries', () async {
+    store.locationPermission = false;
+    final old = LogEntry(
+        timestamp: DateTime.utc(2024),
+        eventType: EventType.lock,
+        source: EventSource.app,
+        scooterId: 'old');
+    prefs.logs.addAll([
+      for (var i = 0; i < ActivityStore.maxEventLogs; i++) old.toJsonString()
+    ]);
+    await store.logEvent(eventType: EventType.unlock, scooterId: 'new');
+    await store.pendingWrites;
+    final logs = await store.getEventLogs();
+    expect(logs, hasLength(ActivityStore.maxEventLogs));
+    expect(logs.last.scooterId, 'new');
   });
   test(
-      'permission failures poison queue; location acquisition failures alone are caught',
+      'a permission failure drops only its event; location acquisition failures are caught',
       () async {
+    var permissionFailures = 1;
     store = ActivityStore(
         preferences: prefs,
-        checkLocationPermission: () async => throw StateError('permission'),
+        checkLocationPermission: () async {
+          if (permissionFailures-- > 0) throw StateError('permission');
+          return false;
+        },
         readLocation: () async => const LatLng(1, 2),
         locationFailed: errors.add);
-    store.logEvent(eventType: EventType.lock);
-    await expectLater(store.pendingWrites, throwsStateError);
+    await store.logEvent(eventType: EventType.lock);
+    await store.pendingWrites;
     expect(errors, isEmpty);
     expect(prefs.logs, isEmpty);
+    await store.logEvent(eventType: EventType.unlock);
+    await store.pendingWrites;
+    expect((await store.getEventLogs()).single.eventType, EventType.unlock);
     store = ActivityStore(
         preferences: prefs,
         checkLocationPermission: () async => true,
@@ -129,7 +175,7 @@ void main() {
     await store.logEvent(eventType: EventType.lock);
     await store.pendingWrites;
     expect(errors, hasLength(1));
-    expect((await store.getEventLogs()).single.location, isNull);
+    expect((await store.getEventLogs()).last.location, isNull);
   });
   test(
       'each store has its own queue and cached permission; no singleton imposed by shared runtime',

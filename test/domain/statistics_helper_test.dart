@@ -137,33 +137,32 @@ void main() {
     expect(location.reads, 0);
     expect((await helper.getEventLogs()).single.location, const LatLng(1, 2));
   });
-  test('clear is not queued and an in-flight append resurrects its snapshot', () async {
+  test('clear waits for an in-flight append and removes it', () async {
     helper.locationPermission = false;
     await helper.logEvent(eventType: EventType.lock);
     await drain();
     prefs.readGate = Completer<void>();
     await helper.logEvent(eventType: EventType.unlock);
     await drain();
-    await helper.clearEventLogs();
-    expect(prefs.values['eventLogs'], isNull);
+    final clear = helper.clearEventLogs();
     prefs.readGate!.complete();
-    await drain();
-    expect((await helper.getEventLogs()).length, 2);
+    await clear;
+    expect(prefs.values['eventLogs'], isNull);
+    expect(await helper.getEventLogs(), isEmpty);
   });
-  // Last: the singleton's inherited failed queue is intentionally terminal.
-  test('failed write poisons later enqueues without failing logEvent completion', () async {
+  test('a failed write does not block later enqueues or escape logEvent', () async {
     final errors = <Object>[];
     helper.locationPermission = false;
     prefs.fail = true;
-    runZonedGuarded(() {
-      helper.logEvent(eventType: EventType.lock);
+    await runZonedGuarded(() async {
+      await helper.logEvent(eventType: EventType.lock);
+      await helper.pendingWrites;
     }, (error, stack) => errors.add(error));
-    await drain();
-    expect(errors, hasLength(1));
+    expect(errors, isEmpty);
     prefs.fail = false;
     await helper.logEvent(eventType: EventType.unlock);
-    await drain();
-    expect(prefs.writes, 1);
-    expect(errors, hasLength(2));
+    await helper.pendingWrites;
+    expect(prefs.writes, 2);
+    expect((await helper.getEventLogs()).map((e) => e.eventType), [EventType.unlock]);
   });
 }
