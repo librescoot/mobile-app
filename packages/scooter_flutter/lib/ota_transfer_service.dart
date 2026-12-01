@@ -604,6 +604,9 @@ class OtaTransferService extends ChangeNotifier {
     var sendPos = from; // next offset to transmit
     var lastAckAt = _now();
     var rewinds = 0;
+    // Rewinds since the acknowledged offset last advanced. A link that keeps
+    // making progress is slow, not broken.
+    var stalledRewinds = 0;
 
     // rolling throughput over the last few seconds
     var rateMark = _now();
@@ -624,11 +627,13 @@ class OtaTransferService extends ChangeNotifier {
         if (m.offset > acked) {
           acked = m.offset;
           lastAckAt = _now();
+          stalledRewinds = 0;
         }
         if (m.rewind && m.offset < sendPos) {
           log.fine("Rewind requested to ${m.offset}");
           sendPos = m.offset;
           rewinds++;
+          stalledRewinds++;
         }
       } else if (m is OtaErrorMessage) {
         // nRF-side drop (suspend/overflow): the offset gap will trigger a
@@ -646,7 +651,7 @@ class OtaTransferService extends ChangeNotifier {
         if (_abortRequested) {
           throw "Transfer cancelled";
         }
-        if (rewinds > _maxRewinds) {
+        if (stalledRewinds > _maxRewinds) {
           throw "Link too unstable (too many retransmissions)";
         }
 
@@ -671,6 +676,7 @@ class OtaTransferService extends ChangeNotifier {
             sendPos = acked;
             lastAckAt = _now();
             rewinds++;
+            stalledRewinds++;
           }
         }
 

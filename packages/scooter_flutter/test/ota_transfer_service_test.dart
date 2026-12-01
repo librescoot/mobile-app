@@ -340,6 +340,27 @@ void main() {
     // Existing send loop increments its position after an inline ACK.
     expect(h.data.writes.map(OtaHarness.offset), [0, 240, 240, 480]);
   });
+  test('rewinds that keep making progress do not exhaust the budget',
+      () async {
+    h.file = await File('${h.dir.path}/long.delta')
+        .writeAsBytes(List.generate(240 * 40, (i) => i % 256));
+    final rewound = <int>{};
+    var rewinds = 0;
+    h.data.onWrite = (v) async {
+      final offset = OtaHarness.offset(v);
+      // The inline ACK lands before the send position moves, so ask for the
+      // previous chunk to make the sender go back.
+      if (offset > 0 && rewound.add(offset)) {
+        rewinds++;
+        h.ack(offset - 240, rewind: true);
+      } else {
+        h.ack(offset + v.length - 4);
+      }
+    };
+    await h.run();
+    expect(rewinds, greaterThan(30));
+    expect(h.transfer.state, OtaTransferState.success);
+  });
   test('immediate install terminal notification is not lost', () async {
     h.immediateInstall = true;
     var finished = false;
