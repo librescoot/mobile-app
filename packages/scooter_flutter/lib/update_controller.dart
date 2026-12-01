@@ -512,19 +512,22 @@ class UpdateController extends ChangeNotifier {
           if (!await upload.file.exists()) {
             throw StateError('File no longer available');
           }
+          // The outcome is recorded even when the session ended meanwhile:
+          // an install typically ends by dropping the link to reboot.
           if (staged) {
             await transfer.stage(connection.device, repo, upload.file,
                 bundleId: upload.bundleId,
                 component: upload.component,
                 isCurrent: current);
-            if (!current()) return;
             upload.status = ManualUploadStatus.staged;
           } else {
             await transfer.transfer(connection.device, repo, upload.file,
                 bundleId: upload.bundleId,
                 component: upload.component,
                 isCurrent: current);
-            if (!current()) return;
+            if (transfer.state == OtaTransferState.failure) {
+              throw transfer.statusMessage;
+            }
             upload.status = ManualUploadStatus.applied;
           }
           upload.progress = 1;

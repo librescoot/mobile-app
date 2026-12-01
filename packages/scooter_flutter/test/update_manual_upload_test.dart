@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -189,6 +190,33 @@ void main() {
     expect(h.repo.control.writes.first[0], 0x01);
     expect(h.repo.control.writes.every((w) => w[0] != 0x02), true);
     expect(h.controller.stagedSupported, false);
+  });
+
+  test('an install that drops the link still records the file as applied',
+      () async {
+    h.stagedSupported = false;
+    h.repo.installPhase = null;
+    final device = h.devices['A']!;
+    final original = h.repo.control.onWrite!;
+    h.repo.control.onWrite = (v) async {
+      await original(v);
+      // The scooter accepts the install and goes away to reboot.
+      if (v[0] == 3) Timer(const Duration(milliseconds: 10), device.drop);
+    };
+    h.controller.addManualUploads([
+      artifact('librescoot-unu-mdb-v2.0.0.mender'),
+      artifact('librescoot-unu-mdb-v2.0.1.delta'),
+    ]);
+
+    await h.controller.uploadManualUploads();
+
+    expect(h.controller.manualUploads.first.status,
+        ManualUploadStatus.applied);
+    expect(h.controller.manualUploads.first.progress, 1);
+    expect(h.controller.manualUploads.last.status,
+        ManualUploadStatus.pending);
+    expect(h.controller.manualQueueHalted, true);
+    expect(h.controller.manualUploading, false);
   });
 
   test('a refused apply keeps the artifacts staged for a retry', () async {
