@@ -110,7 +110,7 @@ void main() {
     );
   });
 
-  test('add uses injected factory, custom name, zero color and current ping',
+  test('add loads first and uses injected factory, custom name, zero color and current ping',
       () async {
     prefs.values['savedScooters'] = '{"previous":{}}';
     final before = DateTime.now();
@@ -127,14 +127,15 @@ void main() {
         record.lastPing.microsecondsSinceEpoch,
         inInclusiveRange(
             before.microsecondsSinceEpoch, after.microsecondsSinceEpoch));
-    expect(prefs.saved, {'new': record.toJson()});
+    expect(prefs.saved.keys, ['previous', 'new']);
+    expect(prefs.saved['new'], record.toJson());
     expect(await storage.add('new'), isFalse);
     expect(created, hasLength(1));
     expect(prefs.writes, 1);
-    expect(prefs.reads, 0);
+    expect(prefs.reads, 1);
   });
 
-  test('rename and recolor preserve factory omissions and persistence behavior',
+  test('rename and recolor preserve factory omissions and persist',
       () async {
     await storage.rename('renamed', 'Custom');
     expect(created.single,
@@ -145,13 +146,13 @@ void main() {
     expect(created.last,
         {'id': 'painted', 'name': null, 'color': 9, 'lastPing': null});
     expect(storage.scooters['painted']!.name, 'Factory fallback');
-    expect(prefs.saved.keys, ['renamed']);
+    expect(prefs.saved.keys, ['renamed', 'painted']);
     final original = storage.scooters['renamed'];
     await storage.rename('renamed', 'Again');
     await storage.recolor('renamed', 4);
     expect(storage.scooters['renamed'], same(original));
     expect(created, hasLength(2));
-    expect(prefs.saved['renamed']['paint'], 7);
+    expect(prefs.saved['renamed']['paint'], 4);
     expect(original!.color, 4);
   });
 
@@ -180,24 +181,25 @@ void main() {
     expect(prefs.writes, 0);
   });
 
-  test('decoder error aborts after prefix without rewriting persistence',
-      () async {
+  test('decoder error skips only that record and saves keep it', () async {
     prefs.values['savedScooters'] =
         '{"first":{},"bad":{"broken":true},"last":{}}';
     await storage.load();
-    expect(decoded, ['first', 'bad']);
-    expect(storage.scooters.keys, ['first']);
-    expect(prefs.saved.keys, ['first', 'bad', 'last']);
+    expect(decoded, ['first', 'bad', 'last']);
+    expect(storage.scooters.keys, ['first', 'last']);
     expect(prefs.writes, 0);
+    await storage.save();
+    expect(prefs.saved.keys.toSet(), {'first', 'bad', 'last'});
+    expect(prefs.saved['bad'], {'broken': true});
   });
 
   test(
-      'missing preference keeps memory; invalid roots and read errors clear it',
+      'missing preference, invalid roots and read errors clear memory; mutations refuse unread storage',
       () async {
     final old = Record(id: 'old');
     storage.scooters = {'old': old};
     await storage.load();
-    expect(storage.scooters['old'], same(old));
+    expect(storage.scooters, isEmpty);
     for (final invalid in ['not json', '[]', 'null', '{}']) {
       storage.scooters = {'old': old};
       prefs.values['savedScooters'] = invalid;
@@ -208,6 +210,8 @@ void main() {
     prefs.failReads = true;
     await storage.load();
     expect(storage.scooters, isEmpty);
+    await expectLater(storage.add('new'), throwsStateError);
+    expect(prefs.writes, 0);
   });
 
   test('save replaces map, remove persists and write errors propagate',

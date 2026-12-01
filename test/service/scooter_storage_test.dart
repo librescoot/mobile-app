@@ -58,11 +58,10 @@ void main() {
     expect(prefs.writes, 0);
   });
 
-  test('missing preference preserves existing in-memory entries (current behavior)', () async {
-    final old = scooter('old');
-    storage.scooters['old'] = old;
+  test('missing preference clears existing in-memory entries', () async {
+    storage.scooters['old'] = scooter('old');
     await storage.load();
-    expect(storage.scooters, {'old': same(old)});
+    expect(storage.scooters, isEmpty);
     expect(prefs.writes, 0);
   });
 
@@ -84,16 +83,21 @@ void main() {
     });
   }
 
-  test('malformed map aborts load after valid prefix (current partial-load flaw)', () async {
+  test('a malformed record is skipped and kept through saves until removed', () async {
     prefs.seed({
       'first': {'name': 'Valid'},
       'bad': {'lastPing': null},
       'last': {'name': 'Also valid'},
     });
     await storage.load();
-    expect(storage.scooters.keys, ['first']);
-    expect(prefs.saved.keys, ['first', 'bad', 'last']);
+    expect(storage.scooters.keys, ['first', 'last']);
     expect(prefs.writes, 0);
+    await storage.rename('first', 'Renamed');
+    expect(prefs.saved.keys.toSet(), {'first', 'bad', 'last'});
+    expect(prefs.saved['bad'], {'lastPing': null});
+    expect(prefs.saved['first']['name'], 'Renamed');
+    await storage.remove('bad');
+    expect(prefs.saved.keys.toSet(), {'first', 'last'});
   });
 
   test('save replaces whole saved map, retaining unrelated preference keys', () async {
@@ -227,10 +231,10 @@ void main() {
     expect(prefs.writes, 1);
   });
 
-  test('add without loading overwrites previously saved entries (current behavior)', () async {
+  test('add without loading keeps previously saved entries', () async {
     prefs.seed({'previous': {}});
     await storage.add('new');
-    expect(prefs.saved.keys, ['new']);
+    expect(prefs.saved.keys, ['previous', 'new']);
   });
 
   test('remove persists survivors and stale setters cannot resurrect forgotten scooter', () async {
@@ -267,11 +271,10 @@ void main() {
     expect(prefs.saved['a']['name'], 'Beta');
   });
 
-  test('recolor missing scooter stays memory-only until save (current behavior)', () async {
+  test('recolor creates and persists missing entries like rename', () async {
     await storage.recolor('a', 4);
     expect(storage.scooters['a']!.color, 4);
-    expect(prefs.values, isEmpty);
-    await storage.save();
+    expect(prefs.saved['a']['color'], 4);
     await storage.recolor('a', 2);
     await drainPreferenceWrites();
     expect(prefs.saved['a']['color'], 2);

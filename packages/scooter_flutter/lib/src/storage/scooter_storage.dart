@@ -20,33 +20,70 @@ class ScooterStorage<T extends SavedScooterRecord> {
     SharedPreferencesAsync? prefs,
   }) : _prefs = prefs ?? SharedPreferencesAsync();
 
-  Map<String, T> scooters = {};
+  Map<String, T> _scooters = {};
+  bool _loaded = false;
+
+  /// Stored records that failed to decode, kept verbatim so a save does not
+  /// erase them.
+  Map<String, dynamic> _undecodable = {};
+
+  Map<String, T> get scooters => _scooters;
+
+  /// Assigning the map makes it authoritative, so later mutations do not
+  /// reload over it.
+  set scooters(Map<String, T> value) {
+    _scooters = value;
+    _loaded = true;
+  }
 
   Future<void> load() async {
     _log.info("Fetching saved scooters from SharedPreferences");
-    Map<String, T> loaded = {};
+    final String? saved;
     try {
-      final saved = await _prefs.getString("savedScooters");
-      if (saved == null) {
-        _log.info("No saved scooters found");
-        return;
-      }
-      Map<String, dynamic> data = jsonDecode(saved) as Map<String, dynamic>;
-      _log.info("Found ${data.length} saved scooters");
-      for (String id in data.keys) {
-        if (data[id] is Map<String, dynamic>) {
-          loaded[id] = decode(id, data[id]);
-        }
-      }
-      _log.info("Successfully fetched saved scooters: $loaded");
+      saved = await _prefs.getString("savedScooters");
     } catch (e, stack) {
-      _log.severe("Error fetching saved scooters", e, stack);
+      _log.severe("Error reading saved scooters", e, stack);
+      _scooters = {};
+      _undecodable = {};
+      _loaded = false;
+      return;
     }
-    scooters = loaded;
+    Map<String, T> loaded = {};
+    final undecodable = <String, dynamic>{};
+    if (saved == null) {
+      _log.info("No saved scooters found");
+    } else {
+      try {
+        Map<String, dynamic> data = jsonDecode(saved) as Map<String, dynamic>;
+        _log.info("Found ${data.length} saved scooters");
+        for (final MapEntry(key: id, value: record) in data.entries) {
+          if (record is! Map<String, dynamic>) continue;
+          try {
+            loaded[id] = decode(id, record);
+          } catch (e, stack) {
+            _log.warning("Skipping saved scooter $id that could not be read", e, stack);
+            undecodable[id] = record;
+          }
+        }
+        _log.info("Successfully fetched saved scooters: $loaded");
+      } catch (e, stack) {
+        _log.severe("Saved scooters are not a JSON object", e, stack);
+      }
+    }
+    _scooters = loaded;
+    _undecodable = undecodable;
+    _loaded = true;
+  }
+
+  /// Mutations write the whole map, so they refuse to run over storage that
+  /// could not be read.
+  Future<void> _ensureLoaded() async {
+    if (!_loaded) await load();
+    if (!_loaded) throw StateError("Saved scooters could not be read");
   }
 
   Future<void> save() async {
-    await _prefs.setString("savedScooters", jsonEncode(scooters));
+    await _prefs.setString("savedScooters", jsonEncode({..._undecodable, ...scooters}));
   }
 
   Map<String, T> filterAutoConnect(
@@ -115,6 +152,7 @@ class ScooterStorage<T extends SavedScooterRecord> {
   /// Adds a new scooter if it doesn't already exist.
   /// Returns true if a new scooter was added, false if it already existed.
   Future<bool> add(String id) async {
+    await _ensureLoaded();
     if (scooters.containsKey(id)) {
       return false;
     }
@@ -129,11 +167,14 @@ class ScooterStorage<T extends SavedScooterRecord> {
   }
 
   Future<void> remove(String id) async {
+    await _ensureLoaded();
     scooters.remove(id);
+    _undecodable.remove(id);
     await save();
   }
 
   Future<void> rename(String id, String name) async {
+    await _ensureLoaded();
     if (scooters[id] == null) {
       scooters[id] = create(name: name, id: id);
     } else {
@@ -143,11 +184,13 @@ class ScooterStorage<T extends SavedScooterRecord> {
   }
 
   Future<void> recolor(String id, int color) async {
+    await _ensureLoaded();
     if (scooters[id] == null) {
       scooters[id] = create(color: color, id: id);
     } else {
       scooters[id]!.color = color;
     }
+    await save();
   }
 
   void updatePing(String id) {

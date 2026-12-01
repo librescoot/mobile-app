@@ -268,7 +268,7 @@ void main() {
   }
 
   for (final kind in ['rename', 'recolor']) {
-    test('real storage $kind unknown ID preserves creation and persistence behavior', () async {
+    test('real storage $kind unknown ID creates and persists the entry', () async {
       final previousPrefs = SharedPreferencesAsyncPlatform.instance;
       final previousBackground = FlutterBackgroundServicePlatform.instance;
       final prefs = MemoryPreferences();
@@ -284,7 +284,7 @@ void main() {
         expect(store.scooters.keys, ['unknown']);
         expect(store.scooters['unknown']!.name, kind == 'rename' ? 'New' : 'Scooter Pro');
         expect(store.scooters['unknown']!.color, kind == 'rename' ? 3 : 7);
-        expect(prefs.saved.containsKey('unknown'), kind == 'rename');
+        expect(prefs.saved.containsKey('unknown'), isTrue);
         expect(trace, [
           {'updateSavedScooters': true},
           ..._publication(kind)
