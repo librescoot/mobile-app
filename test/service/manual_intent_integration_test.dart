@@ -31,6 +31,13 @@ import 'package:unustasis/service/scooter_storage.dart';
 
 import '../support/persistence_fakes.dart';
 
+// Keyless refuses while a second auto-unlock scooter may be in range, and these
+// fakes cannot scan, so only A keeps the migrated auto-unlock.
+Future<void> _onlyAAutoUnlocks(ScooterService service) async {
+  await service.migrateKeylessSettings();
+  service.savedScooters['B']!.autoUnlock = false;
+}
+
 class _Storage extends Fake implements ScooterStorage {
   @override
   Map<String, SavedScooter> scooters = {
@@ -652,6 +659,7 @@ void main() {
       final service = _Service(_Bluetooth(), _Storage(), {'A': a}, [], repo, [],
           initializeRuntime: true, background: backgroundMode);
       await service.runtimeReady;
+      await _onlyAAutoUnlocks(service);
       await service.connectToScooterId('A');
       await tester.pump(const Duration(seconds: 3));
       expect(a.rssiReads, greaterThan(0));
@@ -668,6 +676,33 @@ void main() {
     });
   }
 
+  testWidgets('keyless waits for the in-range scan when two scooters have auto-unlock', (tester) async {
+    final preferences = _RuntimePreferences()
+      ..values['autoUnlock'] = true
+      ..values['biometrics'] = false;
+    SharedPreferencesAsyncPlatform.instance = preferences;
+    final a = _Device('A')
+      ..connection.complete()
+      ..rssiValue = -50;
+    final repo = _Repository(state: 'stand-by')..discovery.complete();
+    final service =
+        _Service(_Bluetooth(), _Storage(), {'A': a}, [], repo, [], initializeRuntime: true, background: false);
+    await service.runtimeReady;
+    await service.migrateKeylessSettings();
+    expect(service.savedScooters['B']!.autoUnlock, isTrue);
+    await service.connectToScooterId('A');
+    await tester.pump(const Duration(seconds: 3));
+    expect(a.rssiReads, greaterThan(0));
+    expect(service.keylessPendingSince, isNull, reason: 'B has not been ruled out yet');
+    // The scan finds nothing else in range, so a later poll may unlock.
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 3));
+    }
+    expect((repo.commandCharacteristic as _Characteristic).writes, ['scooter:state unlock']);
+    service.dispose();
+    await tester.pump(const Duration(seconds: 6));
+  });
+
   testWidgets('pausing keyless on the home screen holds proximity back until resumed', (tester) async {
     final preferences = _RuntimePreferences()
       ..values['autoUnlock'] = true
@@ -682,6 +717,7 @@ void main() {
     final service =
         _Service(_Bluetooth(), _Storage(), {'A': a}, [], repo, [], initializeRuntime: true, background: false);
     await service.runtimeReady;
+    await _onlyAAutoUnlocks(service);
     await service.connectToScooterId('A');
     await tester.pump(const Duration(seconds: 3));
     expect(service.autoUnlock, isTrue);
@@ -782,6 +818,7 @@ void main() {
     final service = _Service(_Bluetooth(), _Storage(), {'A': a}, [], repo, [],
         initializeRuntime: true, allowAutomaticActions: false);
     await service.runtimeReady;
+    await _onlyAAutoUnlocks(service);
     await service.connectToScooterId('A');
     await tester.pump(const Duration(seconds: 4));
     expect(repo.characteristics.expand((c) => c.writes), isEmpty);

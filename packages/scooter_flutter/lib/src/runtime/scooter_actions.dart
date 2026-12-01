@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:scooter_core/battery_identity.dart';
 import 'package:scooter_core/companion.dart';
 import 'package:flutter/foundation.dart';
@@ -99,14 +100,16 @@ class ScooterActions {
   SessionConnection? _connection;
   CharacteristicRepository? _repository;
   bool _disposed = false;
-  bool _cooldown = false;
+  DateTime? _cooldownUntil;
   bool _ambiguityWarned = false;
   Timer? _pendingUnlock;
   int? _latestRssi;
-  final Set<Timer> _cooldowns = {};
   Timer? _refreshTimer;
   late final ActionPollingTimer rssiTimer;
-  bool get coolingDown => _cooldown;
+  bool get coolingDown {
+    final until = _cooldownUntil;
+    return until != null && clock.now().isBefore(until);
+  }
 
   void bind(SessionConnection connection, CharacteristicRepository repository) {
     invalidate();
@@ -662,9 +665,10 @@ class ScooterActions {
       effects.autoUnlockPendingChanged(false);
       final currentSettings = settings();
       if (_disposed ||
-          _cooldown ||
+          coolingDown ||
           !currentSettings.autoUnlock ||
           currentSettings.autoUnlockPaused ||
+          currentSettings.autoUnlockAmbiguous ||
           !currentSettings.optionalAuth ||
           telemetry.state != ScooterState.standby ||
           (_latestRssi ?? double.negativeInfinity) <=
@@ -687,16 +691,11 @@ class ScooterActions {
     if (!_disposed) effects.autoUnlockPendingChanged(false);
   }
 
+  /// Starts or extends the keyless cooldown to a full period from now.
   void autoUnlockCooldown() {
     if (_disposed) return;
-    _cooldown = true;
-    late final Timer timer;
-    timer = Timer(const Duration(seconds: keylessCooldownSeconds), () {
-      _cooldowns.remove(timer);
-      _cooldown =
-          false; // Preserve overlapping legacy cooldown expiry semantics.
-    });
-    _cooldowns.add(timer);
+    _cooldownUntil =
+        clock.now().add(const Duration(seconds: keylessCooldownSeconds));
     effects.cooldownStarted();
   }
 
@@ -746,7 +745,7 @@ class ScooterActions {
         !currentSettings.autoUnlockPaused &&
         value > currentSettings.autoUnlockThreshold &&
         telemetry.state == ScooterState.standby &&
-        !_cooldown &&
+        !coolingDown &&
         currentSettings.optionalAuth;
     if (wouldUnlock && currentSettings.autoUnlockAmbiguous) {
       cancelAutoUnlock();
@@ -783,10 +782,6 @@ class ScooterActions {
     _disposed = true;
     stopPolling();
     rssiTimer.cancel();
-    for (final timer in _cooldowns) {
-      timer.cancel();
-    }
-    _cooldowns.clear();
     _changes.dispose();
   }
 }
