@@ -233,5 +233,14 @@ class VehicleStatus {
     } catch (e) {
       log.info('Alarm characteristics not available, skipping subscriptions');
     }
+
+    // Any extended answer, including one that arrives after its command gave
+    // up waiting, shows the channel is alive again.
+    final extendedResponse = chars.extendedResponseCharacteristic;
+    if (extendedResponse != null) {
+      _subscriptions.add(extendedResponse.onValueReceived.listen((_) {
+        if (current()) chars.noteExtendedResponse();
+      }));
+    }
   }
 }

@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+
+// ignore: depend_on_referenced_packages
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scooter_flutter/command_transport.dart';
@@ -14,6 +19,19 @@ class _Characteristic extends Fake implements BluetoothCharacteristic {
   final List<String> trace;
   bool synchronousFailure = false;
   bool asynchronousFailure = false;
+  final values = StreamController<List<int>>.broadcast(sync: true);
+  // A plain broadcast cancel returns a root-zone future that fakeAsync never
+  // completes.
+  @override
+  Stream<List<int>> get onValueReceived => Stream<List<int>>.multi((sink) {
+        final subscription = values.stream.listen(sink.addSync);
+        sink.onCancel = () {
+          subscription.cancel();
+          return Future<void>.value();
+        };
+      });
+  @override
+  bool get isNotifying => true;
   @override
   Future<void> write(List<int> bytes,
       {bool withoutResponse = false,
@@ -29,25 +47,51 @@ class _Characteristic extends Fake implements BluetoothCharacteristic {
 }
 
 void main() {
-  test('an unresponsive extended channel fails without spending the timeout',
-      () async {
-    final trace = <String>[];
-    final device = _Device();
-    final repo = CharacteristicRepository(device)
-      ..extendedCommandCharacteristic = _Characteristic(trace)
-      ..extendedResponseCharacteristic = _Characteristic(trace);
-    // Two commands went unanswered, which is how the transport learns that
-    // nothing on this scooter replies.
-    repo.noteSilentExtendedCommand();
-    repo.noteSilentExtendedCommand();
+  test('an unresponsive extended channel lets one probe through per interval',
+      () {
+    fakeAsync((async) {
+      final trace = <String>[];
+      final device = _Device();
+      final response = _Characteristic(trace);
+      final repo = CharacteristicRepository(device)
+        ..extendedNotifyVerified = true
+        ..extendedCommandCharacteristic = _Characteristic(trace)
+        ..extendedResponseCharacteristic = response;
+      repo.noteSilentExtendedCommand();
+      repo.noteSilentExtendedCommand();
+      final results = <String?>[];
+      void send(String command) {
+        sendLsExtendedCommand(device, repo, command).then(results.add);
+        async.flushMicrotasks();
+      }
 
-    final stopwatch = Stopwatch()..start();
-    final response = await sendLsExtendedCommand(device, repo, 'cap:ext');
-    stopwatch.stop();
+      send('skipped');
+      expect(results, [null]);
+      expect(trace, isEmpty, reason: 'nothing is written to a dead channel');
+      expect(async.pendingTimers, isEmpty);
 
-    expect(response, isNull);
-    expect(trace, isEmpty, reason: 'nothing is written to a dead channel');
-    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+      async.elapse(CharacteristicRepository.extendedProbeInterval);
+      send('probe');
+      async.elapse(extendedResponseTimeout);
+      expect(results, [null, null]);
+      expect(trace, ['write:probe']);
+
+      send('skipped-again');
+      expect(results, [null, null, null]);
+      expect(trace, ['write:probe']);
+
+      async.elapse(CharacteristicRepository.extendedProbeInterval);
+      send('answered');
+      response.values.add(utf8.encode('answered:ok'));
+      async.flushMicrotasks();
+      expect(results.last, 'answered:ok');
+
+      send('next');
+      expect(trace, ['write:probe', 'write:answered', 'write:next']);
+      response.values.add(utf8.encode('next:ok'));
+      async.flushMicrotasks();
+      expect(results.last, 'next:ok');
+    });
   });
 
   for (final rejection in [

@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:logging/logging.dart';
 
@@ -35,7 +36,7 @@ class CharacteristicRepository {
   late BluetoothCharacteristic? navigationActiveCharacteristic;
   late BluetoothCharacteristic? umsStatusCharacteristic;
   late BluetoothCharacteristic? extendedCommandCharacteristic;
-  late BluetoothCharacteristic? extendedResponseCharacteristic;
+  BluetoothCharacteristic? extendedResponseCharacteristic;
 
   // OTA firmware transfer (librescoot firmware with the 0x0500 service only);
   // non-late so they are simply null on firmware without OTA support
@@ -71,6 +72,11 @@ class CharacteristicRepository {
   /// [extendedChannelSilent] this is not a verdict about the phone's table, so
   /// it is safe to use it to stop waiting on a channel mid-session.
   int consecutiveSilentCommands = 0;
+  DateTime? _lastSilentCommandAt;
+
+  /// How long an unresponsive channel is skipped before one command may probe
+  /// it again.
+  static const Duration extendedProbeInterval = Duration(seconds: 30);
 
   CharacteristicRepository(this.scooter);
 
@@ -261,8 +267,11 @@ class CharacteristicRepository {
       silentExtendedCommands >= 2 && !extendedResponseSeen;
 
   /// Whether recent extended commands went unanswered, whether or not the
-  /// channel answered at some earlier point.
-  bool get extendedChannelUnresponsive => consecutiveSilentCommands >= 2;
+  /// channel answered at some earlier point. Clears once
+  /// [extendedProbeInterval] has passed since the last silent command.
+  bool get extendedChannelUnresponsive =>
+      consecutiveSilentCommands >= 2 &&
+      clock.now().difference(_lastSilentCommandAt!) < extendedProbeInterval;
 
   bool anyAreNull() {
     return stateCharacteristic == null ||
@@ -352,6 +361,7 @@ class CharacteristicRepository {
   void noteSilentExtendedCommand() {
     silentExtendedCommands++;
     consecutiveSilentCommands++;
+    _lastSilentCommandAt = clock.now();
   }
 
   void noteExtendedResponse() {

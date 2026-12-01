@@ -322,7 +322,8 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(service.activeNavigation, isNull);
       expect(service.pendingNavigation?.name, transition == 'new request' ? 'New' : 'First');
-      expect(wire.listeners, 0);
+      // A live connection keeps its response watcher; no command listener remains.
+      expect(wire.listeners, transition == 'disconnect' ? 0 : 1);
     });
   }
   test('facade pendingNavigation preference restores inferred name and removes invalid entries', () async {
@@ -359,6 +360,7 @@ void main() {
     expect(service.pendingNavigation, isNull);
     expect(preferences.values.containsKey('pendingNavigation'), false);
     expect(wire.writes.where((w) => w.command.startsWith('nav:')).single.command, 'nav:dest 1.0,2.0,Home');
-    expect(wire.listeners, 0);
+    // Only the connection's response watcher remains.
+    expect(wire.listeners, 1);
   });
 }
