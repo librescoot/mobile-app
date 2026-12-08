@@ -22,10 +22,26 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: apple-actions/import-codesign-certs@v3
-      with:
-        p12-file-base64: ${{ inputs.certificate }}
-        p12-password: ${{ inputs.certificate-password }}
+    # A temporary keychain becomes the only one in the search list, so codesign
+    # cannot pick up an identity from the user's own keychains on a persistent
+    # Mac. The calling job removes it again with remove-ios-signing.sh.
+    - name: Import signing certificate
+      shell: bash
+      env:
+        P12: ${{ inputs.certificate }}
+        P12_PASSWORD: ${{ inputs.certificate-password }}
+      run: |
+        KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+        KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+        security list-keychains -d user | xargs > "$RUNNER_TEMP/keychains-before"
+        printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+        security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+        security set-keychain-settings -lut 21600 "$KEYCHAIN"
+        security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+        security import "$RUNNER_TEMP/dist.p12" -P "$P12_PASSWORD" -f pkcs12 -k "$KEYCHAIN" -T /usr/bin/codesign >/dev/null
+        rm "$RUNNER_TEMP/dist.p12"
+        security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+        security list-keychains -d user -s "$KEYCHAIN"
     - name: Fetch phone profile
       uses: apple-actions/download-provisioning-profiles@v3
       with:

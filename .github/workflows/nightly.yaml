@@ -1,7 +1,8 @@
 name: Nightly
 
-# Every main build is available as a GitHub prerelease APK, as a signed Android
-# App Bundle on Play's internal track, and as an iOS build in TestFlight.
+# Every main build is available as a GitHub prerelease APK and as a signed
+# Android App Bundle on Play's internal track. iOS builds only come from
+# release.yaml.
 
 permissions:
   contents: write
@@ -23,14 +24,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.name }}
       version_code: ${{ steps.version.outputs.code }}
-      has_ios: ${{ steps.ios.outputs.has_ios }}
     steps:
       - uses: actions/checkout@v5
-
-      - id: ios
-        env:
-          HAS_IOS: ${{ secrets.APPSTORE_KEY_ID != '' && secrets.IOS_DIST_CERT_P12 != '' && secrets.APPLE_TEAM_ID != '' }}
-        run: echo "has_ios=$HAS_IOS" >> "$GITHUB_OUTPUT"
 
       - name: Allocate a monotonically increasing Play version code
         id: version
@@ -123,81 +118,6 @@ jobs:
             --version-code "${{ needs.build.outputs.version_code }}" \
             --notes-file nightly-notes.txt
 
-  publish-testflight:
-    name: Publish TestFlight build
-    if: github.event_name == 'push' && needs.build.outputs.has_ios == 'true'
-    runs-on: macos-latest
-    needs: build
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Generate notes from commits since the last nightly
-        run: python3 .github/scripts/nightly_notes.py --base auto --output testflight-notes.txt
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.2'
-          channel: stable
-          cache: true
-
-      - run: flutter pub get
-
-      - name: Prepare iOS and watchOS signing
-        uses: ./.github/actions/ios-signing
-        with:
-          certificate: ${{ secrets.IOS_DIST_CERT_P12 }}
-          certificate-password: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
-          team-id: ${{ secrets.APPLE_TEAM_ID }}
-          issuer-id: ${{ secrets.APPSTORE_ISSUER_ID }}
-          key-id: ${{ secrets.APPSTORE_KEY_ID }}
-          private-key: ${{ secrets.APPSTORE_PRIVATE_KEY }}
-
-      - name: Build iOS IPA
-        run: |
-          VERSION="$(grep '^version:' pubspec.yaml | sed 's/version: //' | cut -d+ -f1)"
-          flutter build ipa --release \
-            --dart-define=SUNSHINE_BATTERY_REGISTRATION_ENABLED=true \
-            --build-name="${VERSION%%-*}" \
-            --build-number="${{ needs.build.outputs.version_code }}" \
-            --export-options-plist=ios/ExportOptions.plist
-
-      - name: Verify document-only iOS picker
-        run: python3 .github/scripts/check_ios_picker.py
-
-      - name: Locate iOS IPA
-        id: ipa
-        run: |
-          IPA="$(find build/ios/ipa -maxdepth 1 -type f -name '*.ipa' -print -quit)"
-          test -n "$IPA"
-          echo "path=$IPA" >> "$GITHUB_OUTPUT"
-
-      - name: Upload to TestFlight
-        uses: apple-actions/upload-testflight-build@v3
-        with:
-          app-path: ${{ steps.ipa.outputs.path }}
-          issuer-id: ${{ secrets.APPSTORE_ISSUER_ID }}
-          api-key-id: ${{ secrets.APPSTORE_KEY_ID }}
-          api-private-key: ${{ secrets.APPSTORE_PRIVATE_KEY }}
-
-      - name: Publish What to Test notes
-        env:
-          APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
-        run: |
-          python3 .github/scripts/testflight_notes.py \
-            --build-number "${{ needs.build.outputs.version_code }}" \
-            --notes-file testflight-notes.txt \
-            --issuer-id "${{ secrets.APPSTORE_ISSUER_ID }}" \
-            --key-id "${{ secrets.APPSTORE_KEY_ID }}"
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: nightly-ios
-          path: build/ios/ipa/*.ipa
-          retention-days: 14
-
   release:
     name: Publish nightly
     runs-on: ubuntu-latest
@@ -221,7 +141,7 @@ jobs:
           tag_name: ${{ steps.facts.outputs.tag }}
           name: Nightly ${{ steps.facts.outputs.date }}
           body: |
-            Automated build from `main`, also published to Play internal testing and TestFlight.
+            Automated build from `main`, also published to Play internal testing.
 
             **Version:** ${{ needs.build.outputs.version }}
             **Store build number:** ${{ needs.build.outputs.version_code }}
