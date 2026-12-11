@@ -102,9 +102,14 @@ class ReleaseProvider implements UpdateReleaseProvider {
   int closes = 0;
   List<int> bytes = [1, 2, 3];
   Object? indexError;
+  FirmwareFeedPins pins = const FirmwareFeedPins();
+  final versionedFetches = <bool>[];
   @override
-  Future<List<FirmwareRelease>> fetchIndex(String channel) async {
+  Future<FirmwareFeedPins> fetchFeedPins() async => pins;
+  @override
+  Future<List<FirmwareRelease>> fetchIndex(String channel, {bool versioned = false}) async {
     channels.add(channel);
+    versionedFetches.add(versioned);
     if (indexError != null) throw indexError!;
     return indexGate == null ? releases : await indexGate!.future;
   }
