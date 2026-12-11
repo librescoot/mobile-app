@@ -1,7 +1,8 @@
-## Librescoot App for unu 1.4.4-beta.1
+## Librescoot App for unu 1.4.4-beta.2
 
-- Pair a connected scooter with a supported online account through Librescoot Connect, without using the scooter display.
-- Review the scooter and data-sharing notice before starting, then choose and confirm the account on the Connect website.
-- The messages screen and SMS forwarding settings are translated in all supported languages.
-
-Connect pairing requires compatible scooter firmware and an internet connection on the scooter. Test with the scooter safely parked.
+- Firmware updates over Bluetooth find Librescoot 1.4.4 and newer, using the new update feed.
+- Firmware transfers recover more reliably when the Bluetooth link drops.
+- Record your battery serial numbers so they can be recognized after a theft.
+- Keyless unlock rechecks the range when a scan is inconclusive.
+- Pending widget, notification and Tasker actions expire instead of running late.
+- Watch actions require the phone's authentication.

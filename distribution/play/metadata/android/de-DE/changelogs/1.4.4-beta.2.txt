@@ -1,0 +1,1 @@
+Firmware-Updates per Bluetooth finden Librescoot 1.4.4 und neuer über den neuen Update-Feed. Übertragungen erholen sich zuverlässiger, wenn die Bluetooth-Verbindung abbricht. Neu: Seriennummern deiner Akkus registrieren, damit sie nach einem Diebstahl erkannt werden können. Dazu Verbesserungen bei Keyless Unlock, Widgets und Smartwatch-Aktionen.

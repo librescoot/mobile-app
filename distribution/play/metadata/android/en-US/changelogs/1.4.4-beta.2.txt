@@ -1,0 +1,1 @@
+Firmware updates over Bluetooth find Librescoot 1.4.4 and newer through the new update feed, and transfers recover more reliably when the Bluetooth link drops. New: record your battery serial numbers so they can be recognized after a theft. Also fixes for keyless unlock, widgets and watch actions.

@@ -1,0 +1,1 @@
+Firmware-updates via Bluetooth vinden Librescoot 1.4.4 en nieuwer via de nieuwe updatefeed, en overdrachten herstellen betrouwbaarder na een verbroken Bluetooth-verbinding. Nieuw: registreer de serienummers van je accu's zodat ze na diefstal herkend kunnen worden. Verder verbeteringen voor keyless ontgrendelen, widgets en horloge-acties.
