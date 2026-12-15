@@ -1,0 +1,1 @@
+Bluetooth firmware updates find Librescoot 1.4.4 and newer. New: Librescoot Connect pairs your scooter with a supported online account, and you can record your battery serial numbers so they can be recognized after a theft. Transfers recover more reliably after a dropped link. Also translated SMS screens and fixes for keyless unlock, widgets and watch actions.
