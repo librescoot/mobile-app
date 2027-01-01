@@ -38,6 +38,12 @@ Future<void> _onlyAAutoUnlocks(ScooterService service) async {
   service.savedScooters['B']!.autoUnlock = false;
 }
 
+Future<void> _pumpSeconds(WidgetTester tester, int seconds) async {
+  for (var i = 0; i < seconds; i++) {
+    await tester.pump(const Duration(seconds: 1));
+  }
+}
+
 class _Storage extends Fake implements ScooterStorage {
   @override
   Map<String, SavedScooter> scooters = {
@@ -106,6 +112,46 @@ class _Bluetooth extends Fake implements FlutterBluePlusMockable {
   Future<void> stopScan() async {
     stops++;
   }
+}
+
+class _ScanningBluetooth extends _Bluetooth {
+  _ScanningBluetooth(this.advertising);
+  final List<BluetoothDevice> advertising;
+  final results = StreamController<List<ScanResult>>.broadcast();
+  int starts = 0;
+  bool refuseStart = false;
+
+  @override
+  Stream<List<ScanResult>> get onScanResults => results.stream;
+
+  @override
+  Future<void> startScan({
+    List<Guid> withServices = const [],
+    List<String> withRemoteIds = const [],
+    List<String> withNames = const [],
+    List<String> withKeywords = const [],
+    List<MsdFilter> withMsd = const [],
+    List<ServiceDataFilter> withServiceData = const [],
+    Duration? timeout,
+    Duration? removeIfGone,
+    bool continuousUpdates = false,
+    int continuousDivisor = 1,
+    bool oneByOne = false,
+    AndroidScanMode androidScanMode = AndroidScanMode.lowLatency,
+    bool androidUsesFineLocation = false,
+    bool androidCheckLocationServices = true,
+  }) async {
+    starts++;
+    if (refuseStart) throw StateError('scan refused');
+    platformScanning = true;
+    results.add([for (final device in advertising) _ScanResult(device)]);
+  }
+}
+
+class _ScanResult extends Fake implements ScanResult {
+  _ScanResult(this.device);
+  @override
+  final BluetoothDevice device;
 }
 
 // Wrappers for the same remote ID share the underlying physical link.
@@ -686,7 +732,7 @@ void main() {
       ..rssiValue = -50;
     final repo = _Repository(state: 'stand-by')..discovery.complete();
     final service =
-        _Service(_Bluetooth(), _Storage(), {'A': a}, [], repo, [], initializeRuntime: true, background: false);
+        _Service(_ScanningBluetooth([]), _Storage(), {'A': a}, [], repo, [], initializeRuntime: true, background: false);
     await service.runtimeReady;
     await service.migrateKeylessSettings();
     expect(service.savedScooters['B']!.autoUnlock, isTrue);
@@ -699,6 +745,91 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
     }
     expect((repo.commandCharacteristic as _Characteristic).writes, ['scooter:state unlock']);
+    service.dispose();
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('a refused scan holds keyless back with two scooters, but not a manual unlock', (tester) async {
+    final preferences = _RuntimePreferences()
+      ..values['autoUnlock'] = true
+      ..values['biometrics'] = false;
+    SharedPreferencesAsyncPlatform.instance = preferences;
+    FlutterBackgroundServicePlatform.instance = RecordingBackgroundService();
+    final a = _Device('A')
+      ..connection.complete()
+      ..rssiValue = -50;
+    final repo = _Repository(state: 'stand-by')..discovery.complete();
+    final blue = _ScanningBluetooth([])..refuseStart = true;
+    final service = _Service(blue, _Storage(), {'A': a}, [], repo, [], initializeRuntime: true, background: false);
+    await service.runtimeReady;
+    await service.migrateKeylessSettings();
+    await service.connectToScooterId('A');
+    await _pumpSeconds(tester, 15);
+    expect(a.rssiReads, greaterThan(2));
+    expect(blue.starts, 1, reason: 'a refused scan is not retried on every poll');
+    final writes = (repo.commandCharacteristic as _Characteristic).writes;
+    expect(writes, isEmpty);
+    final unlocking = service.unlock();
+    await _pumpSeconds(tester, 11);
+    await unlocking;
+    expect(writes, ['scooter:state unlock']);
+    service.dispose();
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('keyless with two scooters resumes once a scan succeeds after a refusal', (tester) async {
+    final preferences = _RuntimePreferences()
+      ..values['autoUnlock'] = true
+      ..values['biometrics'] = false;
+    SharedPreferencesAsyncPlatform.instance = preferences;
+    FlutterBackgroundServicePlatform.instance = RecordingBackgroundService();
+    final a = _Device('A')
+      ..connection.complete()
+      ..rssiValue = -50;
+    final repo = _Repository(state: 'stand-by')..discovery.complete();
+    final blue = _ScanningBluetooth([])..refuseStart = true;
+    final service = _Service(blue, _Storage(), {'A': a}, [], repo, [], initializeRuntime: true, background: false);
+    await service.runtimeReady;
+    await service.migrateKeylessSettings();
+    await service.connectToScooterId('A');
+    await _pumpSeconds(tester, 15);
+    final writes = (repo.commandCharacteristic as _Characteristic).writes;
+    expect(writes, isEmpty);
+    blue.refuseStart = false;
+    unawaited(service.refreshAutoUnlockAmbiguity(force: true));
+    await _pumpSeconds(tester, 15);
+    expect(writes, ['scooter:state unlock']);
+    service.dispose();
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('a refused rescan drops the earlier answer and stops a running countdown', (tester) async {
+    final preferences = _RuntimePreferences()
+      ..values['autoUnlock'] = true
+      ..values['biometrics'] = false;
+    SharedPreferencesAsyncPlatform.instance = preferences;
+    FlutterBackgroundServicePlatform.instance = RecordingBackgroundService();
+    final a = _Device('A')
+      ..connection.complete()
+      ..rssiValue = -50;
+    final repo = _Repository(state: 'stand-by')..discovery.complete();
+    final blue = _ScanningBluetooth([]);
+    final service = _Service(blue, _Storage(), {'A': a}, [], repo, [], initializeRuntime: true, background: false);
+    await service.runtimeReady;
+    await service.migrateKeylessSettings();
+    await service.connectToScooterId('A');
+    for (var i = 0; i < 15 && service.keylessPendingSince == null; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(service.keylessPendingSince, isNotNull);
+    blue.refuseStart = true;
+    unawaited(service.refreshAutoUnlockAmbiguity(force: true));
+    for (var i = 0; i < 3; i++) {
+      await tester.pump();
+      await tester.runAsync(() async {});
+    }
+    await _pumpSeconds(tester, 15);
+    expect((repo.commandCharacteristic as _Characteristic).writes, isEmpty);
     service.dispose();
     await tester.pump(const Duration(seconds: 6));
   });
