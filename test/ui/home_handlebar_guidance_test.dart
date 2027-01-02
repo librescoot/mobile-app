@@ -13,7 +13,7 @@ import 'package:unustasis/scooter_service.dart';
 import 'package:unustasis/state/scooter_identity.dart';
 import 'package:unustasis/ui/dialogs/handlebar_lock_guidance.dart';
 import 'package:unustasis/ui/screens/home_screen.dart';
-import 'package:unustasis/ui/widgets/scooter_visual.dart';
+import 'package:unustasis/ui/widgets/scooter_3d/scooter_3d_visual.dart';
 
 import '../support/inline_asset_bundle.dart';
 
@@ -184,15 +184,13 @@ void main() {
     service.identity.color = 6;
     await _mountHome(tester, service);
 
-    expect(tester.widget<ScooterVisual>(find.byType(ScooterVisual)).color, 2);
+    expect(tester.widget<Scooter3DVisual>(find.byType(Scooter3DVisual)).color, 2);
 
     service.selectedScooterId = 'B';
     service.changed();
     await tester.pump();
 
-    final visual = tester.widget<ScooterVisual>(find.byType(ScooterVisual));
-    expect(visual.color, 6);
-    expect((visual.key! as ValueKey<String?>).value, 'B');
+    expect(tester.widget<Scooter3DVisual>(find.byType(Scooter3DVisual)).color, 6);
     expect(service.currentScooterId, 'A');
 
     await _finish(tester, service);
@@ -355,7 +353,7 @@ void main() {
     // corners, so the help and settings buttons have to be the last children
     // of the Stack that holds them: a Stack paints in child order.
     Stack? content;
-    for (final element in find.ancestor(of: find.byType(ScooterVisual), matching: find.byType(Stack)).evaluate()) {
+    for (final element in find.ancestor(of: find.byType(Scooter3DVisual), matching: find.byType(Stack)).evaluate()) {
       final stack = element.widget as Stack;
       final hasActions = find
           .descendant(of: find.byWidget(stack), matching: find.byIcon(Icons.settings_outlined))

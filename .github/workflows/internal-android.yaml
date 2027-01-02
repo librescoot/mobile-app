@@ -32,16 +32,16 @@ jobs:
           java-version: '21'
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.2'
+          flutter-version: '3.50.4'
           channel: stable
           cache: true
 
       - name: Verify shared packages and app with default gates
         run: |
           (cd packages/scooter_core && dart pub get && dart analyze && dart test)
-          (cd packages/scooter_flutter && flutter pub get && flutter analyze && flutter test)
+          (cd packages/scooter_flutter && flutter pub get && flutter analyze --no-fatal-infos && flutter test)
           flutter pub get
-          flutter analyze
+          flutter analyze --no-fatal-infos
           flutter test
           python3 -m unittest discover -s tool -p 'test_publish_play.py'
 

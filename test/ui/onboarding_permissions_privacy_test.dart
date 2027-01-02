@@ -12,7 +12,8 @@ import 'package:unustasis/service/onboarding_preferences.dart';
 import 'package:unustasis/ui/screens/onboarding_screen.dart';
 import 'package:unustasis/ui/screens/battery_tracker_screen.dart';
 import 'package:unustasis/state/scooter_identity.dart';
-import 'package:unustasis/ui/widgets/scooter_visual.dart';
+import 'package:unustasis/ui/widgets/scooter_3d/scooter_3d_visual.dart';
+import 'package:unustasis/ui/widgets/scooter_color_swatch.dart';
 
 import '../support/inline_asset_bundle.dart';
 
@@ -389,12 +390,11 @@ void main() {
     addTearDown(service.dispose);
     await _mount(tester, service, permissions, preferences, size: const Size(744, 1133), initialStep: 6);
 
-    expect(tester.widget<ScooterVisual>(find.byType(ScooterVisual)).color, 0);
-    final palette = find.byWidgetPredicate(
-      (widget) => widget is SingleChildScrollView && widget.scrollDirection == Axis.horizontal,
-    );
-    final paletteRow = find.descendant(of: palette, matching: find.byType(Row));
-    expect(tester.getCenter(paletteRow).dx, closeTo(tester.getCenter(palette).dx, 0.1));
+    expect(tester.widget<Scooter3DVisual>(find.byType(Scooter3DVisual)).color, 0);
+    final swatches = find.byType(ScooterColorSwatch);
+    expect(swatches, findsNWidgets(7));
+    final middle = (tester.getCenter(swatches.first).dx + tester.getCenter(swatches.last).dx) / 2;
+    expect(middle, closeTo(tester.getCenter(find.byType(OnboardingScreen)).dx, 0.1));
 
     final nameField = find.byType(TextField);
     expect(tester.getSize(nameField).width, 420);
@@ -411,7 +411,7 @@ void main() {
     addTearDown(service.dispose);
     await _mount(tester, service, permissions, preferences);
 
-    expect(tester.widget<ScooterVisual>(find.byType(ScooterVisual)).color, 0);
+    expect(tester.widget<Scooter3DVisual>(find.byType(Scooter3DVisual)).color, 0);
   });
 
   test('completion marker is never written before the consent choice', () async {

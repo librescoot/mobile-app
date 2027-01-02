@@ -2,26 +2,27 @@ import 'package:easy_dynamic_theme/easy_dynamic_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_i18n/flutter_i18n.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:scooter_core/scooter_core.dart';
-import 'package:unustasis/ui/theme/scooter_colors.dart';
-import 'package:unustasis/ui/widgets/color_picker_dialog.dart';
-import 'package:unustasis/ui/widgets/rendered_scooter_artwork.dart';
-import 'package:unustasis/ui/widgets/scooter_visual.dart';
+import 'package:unustasis/domain/scooter_colors.dart';
+import 'package:unustasis/ui/scooter_look.dart';
+import 'package:unustasis/ui/widgets/scooter_3d/scooter_3d_visual.dart';
 
 import '../support/inline_asset_bundle.dart';
 
 void main() {
-  Future<void> mount(
+  ScooterColorSelection? picked;
+  setUp(() => picked = null);
+
+  Future<void> open(
     WidgetTester tester, {
-    int initialValue = 0,
-    String scooterName = 'Scooter Pro',
+    ScooterColorSelection look = const ScooterColorSelection(0),
+    String name = 'Scooter Pro',
   }) async {
     tester.view.physicalSize = const Size(412, 900);
     tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       EasyDynamicThemeWidget(
+        key: UniqueKey(),
         initialThemeMode: ThemeMode.light,
         child: MaterialApp(
           localizationsDelegates: [
@@ -33,133 +34,73 @@ void main() {
               ),
             ),
           ],
-          home: Scaffold(
-            body: ColorPickerDialog(
-              initialValue: initialValue,
-              scooterName: scooterName,
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => picked = await pickScooterColor(context, look, name),
+              child: const Text('open'),
             ),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
   }
 
-  testWidgets('shows large finish swatches and an animated two-angle preview', (tester) async {
-    await mount(tester, initialValue: 2);
+  Scooter3DVisual scooter(WidgetTester tester) => tester.widget(find.byType(Scooter3DVisual));
 
-    expect(find.byKey(const ValueKey('scooter-color-option-1')), findsNothing);
-    for (final value in [0, 2, 3, 4, 5, 6]) {
-      expect(find.byKey(ValueKey('scooter-color-option-$value')), findsOneWidget);
+  testWidgets('offers the factory colors and shows them on the scooter', (tester) async {
+    await open(tester, look: const ScooterColorSelection(2));
+    for (final name in ['Matte Black', 'Matte Pine', 'Matte Stone', 'Matte Coral', 'Glossy Red', 'Glossy Blue']) {
+      expect(find.text(name), findsOneWidget);
     }
-    expect(find.text('Matte Pine'), findsOneWidget);
-    expect(find.byKey(const ValueKey('scooter-color-noise-2')), findsOneWidget);
-    expect(find.byKey(const ValueKey('scooter-color-noise-6')), findsNothing);
-    expect(
-      tester.getCenter(find.byKey(const ValueKey('scooter-color-option-custom'))).dy,
-      closeTo(tester.getCenter(find.byKey(const ValueKey('scooter-color-option-5'))).dy, 1),
-    );
-    final title = find.text('Scooter Pro');
-    expect(title, findsOneWidget);
-    expect(find.ancestor(of: title, matching: find.byType(Center)), findsWidgets);
-    final backdrop = find.byKey(const ValueKey('scooter-color-preview-backdrop'));
-    expect(backdrop, findsOneWidget);
-    final backdropSize = tester.getSize(backdrop);
-    expect(find.byKey(const ValueKey('scooter-color-front-#4E6F5E-true')), findsOneWidget);
-    expect(tester.widget<ScooterVisual>(find.byType(ScooterVisual)).state, ScooterState.standby);
-    expect(find.byKey(const ValueKey('scooter-color-side-#4E6F5E-true')), findsNothing);
+    expect(find.text('Silver Eclipse'), findsNothing);
+    expect(scooter(tester).color, 2);
+    expect(scooter(tester).plate, librescootPlate);
 
-    final glossyFill = tester.widget<DecoratedBox>(find.byKey(const ValueKey('scooter-color-fill-6')));
-    final glossyGradient = (glossyFill.decoration as BoxDecoration).gradient! as LinearGradient;
-    expect(glossyGradient.stops, [0, 0.48, 1]);
-    final gloss = tester.widget<DecoratedBox>(find.byKey(const ValueKey('scooter-color-gloss-6')));
-    final glossGradient = (gloss.decoration as BoxDecoration).gradient! as RadialGradient;
-    expect(glossGradient.colors.first.a, closeTo(0.28, 0.001));
-
-    await tester.tap(find.byKey(const ValueKey('scooter-color-preview')));
-    await tester.pump(const Duration(milliseconds: 260));
-    expect(tester.getSize(backdrop), backdropSize);
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byKey(const ValueKey('scooter-color-side-#4E6F5E-true')), findsOneWidget);
-    final sideArtwork = find.byKey(const ValueKey('scooter-color-side-#4E6F5E-true-artwork'));
-    expect(tester.getSize(sideArtwork).height, 246);
-    expect(tester.getSize(sideArtwork).width, greaterThan(backdropSize.width));
-
-    await tester.tap(find.byKey(const ValueKey('scooter-color-option-6')));
-    await tester.pump(const Duration(milliseconds: 160));
-    expect(find.byKey(const ValueKey('scooter-color-side-#4E6F5E-true')), findsOneWidget);
-    expect(find.byKey(const ValueKey('scooter-color-side-#1A2C61-false')), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.byKey(const ValueKey('scooter-color-side-#1A2C61-false')), findsOneWidget);
-  });
-
-  testWidgets('maps legacy white to the Matte Stone swatch', (tester) async {
-    expect(scooterColors[3]!.displayColor, const Color(0xFFC8C8C8));
-    await mount(tester, initialValue: 1);
-
-    final stone = find.byKey(const ValueKey('scooter-color-option-3'));
-    expect(find.byKey(const ValueKey('scooter-color-front-#C8C8C8-true')), findsOneWidget);
-    expect(find.descendant(of: stone, matching: find.byIcon(Icons.check)), findsOneWidget);
-  });
-
-  testWidgets('edits a custom color and finish with a live rendered preview', (tester) async {
-    await mount(tester, initialValue: 6);
-
-    await tester.tap(find.byKey(const ValueKey('scooter-color-option-custom')));
-    await tester.pumpAndSettle();
-    expect(find.byType(Slider), findsNWidgets(3));
-    expect(find.byType(Scaffold), findsNWidgets(2));
-    expect(find.byKey(const ValueKey('custom-color-preview')), findsOneWidget);
-    expect(find.byKey(const ValueKey('custom-color-backdrop')), findsOneWidget);
-    expect(
-      tester.widget<RenderedScooterArtwork>(find.byKey(const ValueKey('custom-color-preview'))).color,
-      '#1A2C61',
-    );
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
-
-    await tester.drag(find.byType(Slider).first, const Offset(-50, 0));
+    await tester.tap(find.text('Glossy Blue'));
     await tester.pump();
-    final updatedColor =
-        tester.widget<RenderedScooterArtwork>(find.byKey(const ValueKey('custom-color-preview'))).color;
-    expect(updatedColor, isNot('#1A2C61'));
-
-    await tester.tap(find.byType(Switch));
-    await tester.tap(find.widgetWithText(TextButton, 'Save').last);
+    expect(scooter(tester).color, 6);
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-
-    expect(find.byKey(ValueKey('scooter-color-front-$updatedColor-true')), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('scooter-color-option-custom')),
-        matching: find.byIcon(Icons.check),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('scooter-color-option-6')),
-        matching: find.byIcon(Icons.check),
-      ),
-      findsNothing,
-    );
+    expect(picked, const ScooterColorSelection(6));
   });
 
-  testWidgets('keeps limited editions behind their alternate access paths', (tester) async {
-    await mount(tester, scooterName: 'Eclipse');
-    expect(find.byKey(const ValueKey('scooter-color-option-7')), findsOneWidget);
-    expect(find.byKey(const ValueKey('scooter-color-option-8')), findsNothing);
+  testWidgets('mixes any color, matte or glossy', (tester) async {
+    await open(tester, look: const ScooterColorSelection(6));
+    await tester.tap(find.text('Custom'));
+    await tester.pumpAndSettle();
+    expect(scooter(tester).paint, scooterColors[6]!.paint);
 
-    await mount(tester, scooterName: 'Kori');
-    expect(find.byKey(const ValueKey('scooter-color-option-8')), findsOneWidget);
+    await tester.tap(find.text('Matte'));
+    await tester.drag(find.byType(Slider), const Offset(-120, 0));
+    await tester.pumpAndSettle();
+    final paint = scooter(tester).paint!;
+    expect(paint.glossy, isFalse);
+    expect(paint.hex, isNot(scooterColors[6]!.paint.hex));
+    expect(find.text(paint.hex.toUpperCase()), findsOneWidget);
 
-    await mount(tester);
-    expect(find.byKey(const ValueKey('scooter-color-option-7')), findsNothing);
-    expect(find.byKey(const ValueKey('scooter-color-option-8')), findsNothing);
-    for (var tap = 0; tap < 23; tap++) {
-      await tester.tap(find.byKey(const ValueKey('scooter-color-preview')));
-      await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(picked, ScooterColorSelection.custom(paint));
+  });
+
+  testWidgets('limited colors come with a name or many taps on the scooter', (tester) async {
+    await open(tester, name: 'Eclipse');
+    expect(find.text('Silver Eclipse'), findsOneWidget);
+    expect(find.text('Idioteque'), findsNothing);
+
+    await open(tester);
+    for (var tap = 0; tap < 22; tap++) {
+      await tester.tap(find.byType(Scooter3DVisual));
     }
-    expect(find.byKey(const ValueKey('scooter-color-option-7')), findsOneWidget);
-    expect(find.byKey(const ValueKey('scooter-color-option-8')), findsOneWidget);
+    await tester.pump();
+    expect(find.text('Silver Eclipse'), findsNothing);
+    await tester.tap(find.byType(Scooter3DVisual));
+    await tester.pump();
+    expect(find.text('Silver Eclipse'), findsOneWidget);
+    expect(find.text('Idioteque'), findsOneWidget);
+    expect(find.text('Hover'), findsNothing);
   });
 }

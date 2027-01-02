@@ -27,14 +27,17 @@ import 'package:unustasis/ui/widgets/home_action_row.dart';
 import 'package:unustasis/ui/theme/icomoon.dart';
 import 'package:unustasis/ui/theme/theme_helper.dart';
 import 'package:unustasis/ui/screens/onboarding_screen.dart';
+import 'package:unustasis/ui/scooter_look.dart';
 import 'package:unustasis/scooter_service.dart';
 import 'package:unustasis/feature_flags.dart';
 import 'package:unustasis/domain/alarm_status.dart';
 import 'package:unustasis/domain/saved_scooter.dart';
+import 'package:unustasis/domain/scooter_colors.dart';
 import 'package:unustasis/domain/scooter_state.dart';
 import 'package:unustasis/domain/scooter_vehicle_state.dart';
 import 'package:unustasis/domain/scooter_power_state.dart';
-import 'package:unustasis/ui/widgets/scooter_visual.dart';
+import 'package:unustasis/ui/widgets/scooter_3d/scooter_3d_visual.dart';
+import 'package:unustasis/ui/widgets/scooter_surprise.dart';
 import 'package:unustasis/ui/widgets/state_circle.dart';
 import 'package:unustasis/ui/screens/battery_screen.dart';
 import 'package:unustasis/ui/screens/scooter_screen.dart';
@@ -319,23 +322,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return service.currentScooterId;
       }
     });
-    final identityColor = context.select<ScooterService, int?>((service) => service.identity.color);
-    final scooterAppearance =
-        context.select<ScooterService, ({int? color, String? customColor, bool customColorMatte})>(
-      (service) {
-        try {
-          final savedScooter = service.savedScooters[selectedScooterId];
-          return (
-            color: savedScooter?.color,
-            customColor: savedScooter?.customColor,
-            customColorMatte: savedScooter?.customColorMatte ?? true,
-          );
-        } on NoSuchMethodError {
-          return (color: null, customColor: null, customColorMatte: true);
-        }
-      },
+    final look = context.select(
+      (ScooterService service) =>
+          service.savedScooters[selectedScooterId]?.colorSelection ??
+          ScooterColorSelection(service.identity.color ?? 1),
     );
-    final scooterColor = scooterAppearance.color ?? identityColor ?? 1;
     // Resolved once per build: provider forbids select() from nested builders.
     final ({AlarmStatus? status, bool unsupported, bool temporaryDisarm}) alarm =
         context.select<ScooterService, ({AlarmStatus? status, bool unsupported, bool temporaryDisarm})>((service) => (
@@ -345,7 +336,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ));
     final triggeredAlarm = alarm.status != null && alarm.status!.isTriggered ? alarm.status : null;
     final eclipseBackdrop = triggeredAlarm == null &&
-        ((scooterAppearance.customColor == null && scooterColor == 7) ||
+        ((look.paint == null && look.color == 7) ||
             (selectedScooterId != null && _surpriseScooterId == selectedScooterId));
     // Firmware that reports no alarm command category cannot be commanded, so
     // the button must not pretend. Unknown counts as available: the alarm is
@@ -454,27 +445,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                         eclipse: eclipseBackdrop,
                                       ),
                                     ),
-                                  ScooterVisual(
+                                  ScooterSurprise(
                                     key: ValueKey(selectedScooterId),
-                                    color: scooterColor,
-                                    customColor: scooterAppearance.customColor,
-                                    customColorMatte: scooterAppearance.customColorMatte,
-                                    state: context.select(
-                                      (ScooterService service) => service.state,
+                                    look: _forceHover ? const ScooterColorSelection(9) : look,
+                                    enabled: context.select(
+                                      (ScooterService service) => service.state != ScooterState.disconnected,
                                     ),
-                                    scanning: context.select(
-                                      (ScooterService service) => service.scanning,
-                                    ),
-                                    blinkerLeft: _hazards || blinkers.left,
-                                    blinkerRight: _hazards || blinkers.right,
-                                    winter: _snowing,
-                                    aprilFools: _forceHover,
-                                    halloween: _fall && context.isDarkMode,
-                                    showEclipseBackdrop: false,
-                                    onSurpriseChanged: (color) {
+                                    onChanged: (color) {
                                       if (!mounted) return;
                                       setState(() => _surpriseScooterId = color == 7 ? selectedScooterId : null);
                                     },
+                                    builder: (context, look) => Scooter3DVisual(
+                                      color: look.color,
+                                      paint: look.paint,
+                                      state: context.select((ScooterService service) => service.state),
+                                      scanning: context.select((ScooterService service) => service.scanning),
+                                      blinkerLeft: _hazards || blinkers.left,
+                                      blinkerRight: _hazards || blinkers.right,
+                                      plate: librescootPlate,
+                                      winter: _snowing,
+                                      halloween: _fall && context.isDarkMode,
+                                      handlebarLocked: context.select(
+                                        (ScooterService service) => service.vehicle.handlebarsLocked == true,
+                                      ),
+                                      seatOpen: context.select(
+                                        (ScooterService service) => service.vehicle.seatClosed == false,
+                                      ),
+                                      primaryBattery: context.select(
+                                        (ScooterService service) => service.batteriesInstalled.primary,
+                                      ),
+                                      secondaryBattery: context.select(
+                                        (ScooterService service) => service.batteriesInstalled.secondary,
+                                      ),
+                                      interactive: true,
+                                    ),
                                   ),
                                 ],
                               ),

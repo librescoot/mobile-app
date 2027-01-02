@@ -2,15 +2,13 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shimmer/shimmer.dart';
 
-import 'package:unustasis/domain/scooter_state.dart';
-import 'package:unustasis/ui/animation/blinker_curve.dart';
-import 'package:unustasis/ui/theme/scooter_colors.dart';
-import 'package:unustasis/ui/theme/theme_helper.dart';
-import 'package:unustasis/ui/widgets/eclipse_backdrop.dart';
-import 'package:unustasis/ui/widgets/rendered_scooter_artwork.dart';
+import '../../domain/scooter_colors.dart';
+import '../../domain/scooter_state.dart';
+import '../animation/blinker_curve.dart';
+import '../theme/theme_helper.dart';
+import 'scooter_picture.dart';
 
 class ScooterVisual extends StatefulWidget {
   final ScooterState? state;
@@ -18,16 +16,12 @@ class ScooterVisual extends StatefulWidget {
   final bool blinkerLeft;
   final bool blinkerRight;
   final int? color;
-  final String? customColor;
-  final bool customColorMatte;
+
+  /// Worn instead of [color].
+  final ScooterPaint? paint;
   final bool winter;
   final bool aprilFools;
   final bool halloween;
-  final Random? random;
-  final List<int> surpriseThresholds;
-  final Duration? surpriseDuration;
-  final bool showEclipseBackdrop;
-  final ValueChanged<int?>? onSurpriseChanged;
 
   const ScooterVisual({
     required this.state,
@@ -38,13 +32,7 @@ class ScooterVisual extends StatefulWidget {
     this.aprilFools = false,
     this.halloween = false,
     this.color,
-    this.customColor,
-    this.customColorMatte = true,
-    this.random,
-    this.surpriseThresholds = const [42, 69, 83],
-    this.surpriseDuration,
-    this.showEclipseBackdrop = true,
-    this.onSurpriseChanged,
+    this.paint,
     super.key,
   });
 
@@ -57,7 +45,7 @@ class ScooterVisual extends StatefulWidget {
 // size from the first frame, instead of growing in as each asset decodes.
 const double _scooterAspectRatio = 866 / 1800;
 
-class _ScooterVisualState extends State<ScooterVisual> with SingleTickerProviderStateMixin {
+class _ScooterVisualState extends State<ScooterVisual> {
   // controls whether the light ring is flickering:
   // when true the ring is considered hidden (flickering), when false it's visible
   bool _ringFlickering = false;
@@ -66,13 +54,7 @@ class _ScooterVisualState extends State<ScooterVisual> with SingleTickerProvider
   // a short duration while flickering to get quick blinks, then restore it.
   Duration _ringOpacityDuration = const Duration(milliseconds: 1000);
 
-  late final Random _rand;
-  late final AnimationController _tapAnimation;
-  late int _tapThreshold;
-  int _tapCount = 0;
-  int? _surpriseColor;
-  double _shakeIntensity = 0;
-  Timer? _surpriseTimer;
+  final Random _rand = Random();
 
   // timers scheduled for flicker sequences and the loop timer
   final List<Timer> _scheduledTimers = [];
@@ -83,9 +65,6 @@ class _ScooterVisualState extends State<ScooterVisual> with SingleTickerProvider
   @override
   void initState() {
     super.initState();
-    _rand = widget.random ?? Random();
-    _tapAnimation = AnimationController(vsync: this, duration: const Duration(milliseconds: 180));
-    _tapThreshold = _nextTapThreshold();
     _ringFlickering = !_baseOn;
     if (widget.halloween && _baseOn) {
       // initial spooky flicker immediately
@@ -96,20 +75,6 @@ class _ScooterVisualState extends State<ScooterVisual> with SingleTickerProvider
   @override
   void didUpdateWidget(covariant ScooterVisual oldWidget) {
     super.didUpdateWidget(oldWidget);
-
-    if (widget.color != oldWidget.color ||
-        widget.customColor != oldWidget.customColor ||
-        widget.customColorMatte != oldWidget.customColorMatte ||
-        (widget.state == ScooterState.disconnected && oldWidget.state != ScooterState.disconnected)) {
-      _surpriseTimer?.cancel();
-      if (_surpriseColor != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => widget.onSurpriseChanged?.call(null));
-      }
-      _surpriseColor = null;
-      _tapCount = 0;
-      _tapThreshold = _nextTapThreshold();
-      _tapAnimation.reset();
-    }
 
     // If flicker flag changed or power state changed, adjust behavior
     if (widget.halloween != oldWidget.halloween) {
@@ -144,51 +109,8 @@ class _ScooterVisualState extends State<ScooterVisual> with SingleTickerProvider
 
   @override
   void dispose() {
-    _surpriseTimer?.cancel();
-    _tapAnimation.dispose();
     _cancelAllFlickers();
     super.dispose();
-  }
-
-  int _nextTapThreshold() {
-    assert(widget.surpriseThresholds.isNotEmpty);
-    return widget.surpriseThresholds[_rand.nextInt(widget.surpriseThresholds.length)];
-  }
-
-  int get _regularColor => widget.aprilFools ? 9 : widget.color ?? 1;
-
-  void _handleArtworkTap() {
-    if (widget.state == ScooterState.disconnected || _surpriseColor != null) return;
-    _tapCount++;
-    final shakeStartsAt = (_tapThreshold * 0.55).floor();
-    if (_tapCount >= shakeStartsAt) {
-      final progress = ((_tapCount - shakeStartsAt) / (_tapThreshold - shakeStartsAt)).clamp(0.0, 1.0);
-      _shakeIntensity = 0.5 + progress * 7.5;
-      _tapAnimation.forward(from: 0);
-    }
-    if (_tapCount >= _tapThreshold) _showSurpriseSkin();
-  }
-
-  void _showSurpriseSkin() {
-    final choices = [7, 8, 9].where((color) => color != _regularColor).toList();
-    setState(() {
-      _surpriseColor = choices[_rand.nextInt(choices.length)];
-      _shakeIntensity = 8;
-    });
-    widget.onSurpriseChanged?.call(_surpriseColor);
-    HapticFeedback.mediumImpact();
-    _tapAnimation.forward(from: 0);
-    final duration = widget.surpriseDuration ?? Duration(seconds: 10 + _rand.nextInt(21));
-    _surpriseTimer = Timer(duration, () {
-      if (!mounted) return;
-      setState(() {
-        _surpriseColor = null;
-        _tapCount = 0;
-        _tapThreshold = _nextTapThreshold();
-        _shakeIntensity = 0;
-      });
-      widget.onSurpriseChanged?.call(null);
-    });
   }
 
   void _cancelAllFlickers() {
@@ -258,17 +180,9 @@ class _ScooterVisualState extends State<ScooterVisual> with SingleTickerProvider
 
   @override
   Widget build(BuildContext context) {
-    final displayColor = _surpriseColor ?? _regularColor;
-    final layeredColor = _surpriseColor == null && !widget.aprilFools
-        ? widget.customColor ?? (usesLayeredScooterArtwork(displayColor) ? layeredScooterColor(displayColor) : null)
-        : null;
-    final layeredMatte =
-        widget.customColor == null ? layeredScooterColorIsMatte(displayColor) : widget.customColorMatte;
-    final showEclipse = widget.showEclipseBackdrop && layeredColor == null && displayColor == 7;
     return Stack(
       alignment: Alignment.center,
       children: [
-        if (showEclipse) EclipseBackdrop(diameter: MediaQuery.sizeOf(context).width * 0.85),
         if (widget.halloween)
           AnimatedOpacity(
             opacity: widget.state == ScooterState.disconnected ? 0 : 1,
@@ -286,130 +200,90 @@ class _ScooterVisualState extends State<ScooterVisual> with SingleTickerProvider
               ),
             ),
           ),
-        GestureDetector(
-          excludeFromSemantics: true,
-          behavior: HitTestBehavior.translucent,
-          onTap: _handleArtworkTap,
-          child: AnimatedBuilder(
-            animation: _tapAnimation,
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: ConstrainedBox(
-                // max-width instead of a tight width: when the available height is
-                // the limiting factor, AspectRatio must be free to shrink the width
-                // too, or the box gets squashed and the AnimatedCrossFade layers
-                // (which align topStart, unlike plain Images) drift off-center.
-                constraints: BoxConstraints(
-                  maxWidth: MediaQuery.of(context).size.width * 0.55,
-                ),
-                child: AspectRatio(
-                  aspectRatio: _scooterAspectRatio,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    fit: StackFit.expand,
-                    children: [
-                      AnimatedCrossFade(
-                        duration: const Duration(milliseconds: 500),
-                        firstChild: Shimmer.fromColors(
-                          baseColor: context.isDarkMode ? Colors.black : Colors.black45,
-                          highlightColor: widget.scanning
-                              ? Colors.transparent
-                              : context.isDarkMode
-                                  ? Colors.black
-                                  : Colors.black45,
-                          enabled: widget.scanning,
-                          direction: ShimmerDirection.ltr,
-                          period: const Duration(seconds: 2),
-                          child: const Image(
-                            image: AssetImage("images/scooter/disconnected.webp"),
-                          ),
-                        ),
-                        secondChild: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 450),
-                          switchInCurve: Curves.easeOutBack,
-                          switchOutCurve: Curves.easeInBack,
-                          transitionBuilder: (child, animation) => FadeTransition(
-                            opacity: animation,
-                            child: ScaleTransition(
-                              scale: Tween<double>(begin: 0.72, end: 1).animate(animation),
-                              child: child,
-                            ),
-                          ),
-                          child: layeredColor == null
-                              ? Image(
-                                  key: ValueKey('scooter-skin-$displayColor'),
-                                  gaplessPlayback: true,
-                                  image: AssetImage("images/scooter/base_$displayColor.webp"),
-                                )
-                              : RenderedScooterArtwork(
-                                  key: ValueKey('scooter-skin-$layeredColor-$layeredMatte'),
-                                  view: ScooterArtworkView.front,
-                                  color: layeredColor,
-                                  matte: layeredMatte,
-                                ),
-                        ),
-                        crossFadeState: widget.state == ScooterState.disconnected
-                            ? CrossFadeState.showFirst
-                            : CrossFadeState.showSecond,
+        Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: ConstrainedBox(
+            // max-width instead of a tight width: when the available height is
+            // the limiting factor, AspectRatio must be free to shrink the width
+            // too, or the box gets squashed and the AnimatedCrossFade layers
+            // (which align topStart, unlike plain Images) drift off-center.
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.of(context).size.width * 0.55,
+            ),
+            child: AspectRatio(
+              aspectRatio: _scooterAspectRatio,
+              child: Stack(
+                alignment: Alignment.center,
+                fit: StackFit.expand,
+                children: [
+                  AnimatedCrossFade(
+                    duration: const Duration(milliseconds: 500),
+                    firstChild: Shimmer.fromColors(
+                      baseColor: context.isDarkMode ? Colors.black : Colors.black45,
+                      highlightColor: widget.scanning
+                          ? Colors.transparent
+                          : context.isDarkMode
+                              ? Colors.black
+                              : Colors.black45,
+                      enabled: widget.scanning,
+                      direction: ShimmerDirection.ltr,
+                      period: const Duration(seconds: 2),
+                      child: const Image(
+                        image: AssetImage("images/scooter/disconnected.webp"),
                       ),
-                      if (widget.winter && widget.state != ScooterState.disconnected)
-                        AnimatedCrossFade(
-                          duration: const Duration(milliseconds: 500),
-                          firstChild: const Image(
-                            image: AssetImage(
-                              "images/scooter/seasonal/winter_on.webp",
-                            ),
-                          ),
-                          secondChild: const Image(
-                            image: AssetImage(
-                              "images/scooter/seasonal/winter_off.webp",
-                            ),
-                          ),
-                          crossFadeState: widget.state != null && widget.state!.isOn
-                              ? CrossFadeState.showFirst
-                              : CrossFadeState.showSecond,
-                        ),
-                      if (widget.state != ScooterState.disconnected)
-                        BlinkerWidget(
-                          blinkerLeft: widget.blinkerLeft,
-                          blinkerRight: widget.blinkerRight,
-                        ),
-                      AnimatedOpacity(
-                        opacity: (widget.state != null && widget.state!.isOn) ? (_ringFlickering ? 0.5 : 1.0) : 0.0,
-                        duration: _ringOpacityDuration,
-                        child: const Image(
-                          image: AssetImage("images/scooter/light_ring.webp"),
-                        ),
+                    ),
+                    secondChild: Image(
+                      // keep showing the previous scooter while the new color decodes
+                      gaplessPlayback: true,
+                      image: scooterFront(
+                        widget.aprilFools
+                            ? const ScooterColorSelection(9)
+                            : ScooterColorSelection(widget.color ?? 1, widget.paint),
                       ),
-                      AnimatedOpacity(
-                        opacity: widget.state == ScooterState.ready ? 1.0 : 0.0,
-                        duration: const Duration(milliseconds: 1000),
-                        child: const Image(
-                          image: AssetImage("images/scooter/light_beam.webp"),
-                        ),
-                      ),
-                    ],
+                    ),
+                    crossFadeState: widget.state == ScooterState.disconnected
+                        ? CrossFadeState.showFirst
+                        : CrossFadeState.showSecond,
                   ),
-                ),
+                  if (widget.winter && widget.state != ScooterState.disconnected)
+                    AnimatedCrossFade(
+                      duration: const Duration(milliseconds: 500),
+                      firstChild: const Image(
+                        image: AssetImage(
+                          "images/scooter/seasonal/winter_on.webp",
+                        ),
+                      ),
+                      secondChild: const Image(
+                        image: AssetImage(
+                          "images/scooter/seasonal/winter_off.webp",
+                        ),
+                      ),
+                      crossFadeState: widget.state != null && widget.state!.isOn
+                          ? CrossFadeState.showFirst
+                          : CrossFadeState.showSecond,
+                    ),
+                  AnimatedOpacity(
+                    opacity: (widget.state != null && widget.state!.isOn) ? (_ringFlickering ? 0.5 : 1.0) : 0.0,
+                    duration: _ringOpacityDuration,
+                    child: const Image(
+                      image: AssetImage("images/scooter/light_ring.webp"),
+                    ),
+                  ),
+                  AnimatedOpacity(
+                    opacity: widget.state == ScooterState.ready ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 1000),
+                    child: const Image(
+                      image: AssetImage("images/scooter/light_beam.webp"),
+                    ),
+                  ),
+                ],
               ),
             ),
-            builder: (context, child) {
-              final decay = 1 - _tapAnimation.value;
-              final wave = sin(_tapAnimation.value * pi * 4);
-              final offset = wave * _shakeIntensity * decay;
-              return Transform.translate(
-                key: const ValueKey('scooter-artwork-shake'),
-                offset: Offset(offset, 0),
-                child: Transform.rotate(
-                  angle: offset * 0.0025,
-                  child: child,
-                ),
-              );
-            },
           ),
         ),
       ],
     );
+    //BlinkerWidget(blinkerLeft: blinkerLeft, blinkerRight: blinkerRight),
   }
 
   IconData stateIcon() {

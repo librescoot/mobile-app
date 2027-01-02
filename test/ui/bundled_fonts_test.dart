@@ -13,6 +13,7 @@ void main() {
       'assets/fonts/Inter-Regular.ttf': 303384,
       'assets/fonts/Abel-Regular.ttf': 32648,
       'assets/fonts/KodeMono-Regular.ttf': 43452,
+      'assets/fonts/D-DINCondensed-Bold.ttf': 50116,
     };
     for (final MapEntry(key: path, value: expectedLength) in assets.entries) {
       final bytes = await rootBundle.load(path);
@@ -37,7 +38,7 @@ void main() {
     final entries = await LicenseRegistry.licenses.toList();
     final packages = entries.expand((entry) => entry.packages).toSet();
 
-    expect(packages, containsAll(['Inter', 'Abel', 'Kode Mono']));
+    expect(packages, containsAll(['Inter', 'Abel', 'Kode Mono', 'D-DIN']));
   });
 
   test('runtime font downloading is absent from the application', () async {

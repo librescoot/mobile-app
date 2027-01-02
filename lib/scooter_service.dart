@@ -31,6 +31,7 @@ import 'package:scooter_core/scooter_battery.dart';
 import '../domain/scooter_candidate.dart';
 import '../domain/nav_destination.dart';
 import '../domain/saved_scooter.dart';
+import '../domain/scooter_colors.dart';
 import '../flutter/blue_plus_mockable.dart';
 import '../infrastructure/characteristic_repository.dart';
 import '../service/location_polling.dart' as location;
@@ -685,6 +686,9 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
     updateBackgroundService({"scooterColor": value});
   }
 
+  /// Worn instead of [scooterColor].
+  ScooterPaint? get scooterPaint => savedScooters[selectedScooterId]?.paint;
+
   LatLng? get lastLocation => identity.lastLocation;
 
   int? get rssi => identity.rssi;
@@ -1179,6 +1183,15 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
         });
       },
     );
+  }
+
+  void paintSavedScooter(String id, ScooterColorSelection look) {
+    recolorSavedScooter(id: id, color: look.color);
+    // It has that color by now, which took off any paint it wore before.
+    if (look.paint case final paint?) {
+      savedScooters[id]?.setCustomColor(paint.hex, matte: !paint.glossy);
+      notifyListeners();
+    }
   }
 
   void updateBackgroundService(dynamic data) {

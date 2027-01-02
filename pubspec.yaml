@@ -23,7 +23,7 @@ version: 1.4.4+71
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
-  flutter: 3.38.6
+  flutter: 3.50.4
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -73,7 +73,7 @@ dependencies:
   provider: ^6.1.2
   flutter_local_notifications: ^18.0.1
   appcheck: ^1.5.2
-  home_widget: ^0.9.0
+  home_widget: ^0.10.0
   pausable_timer: ^3.1.0+3
   workmanager:
     git:
@@ -84,6 +84,11 @@ dependencies:
   flutter_sharing_intent: ^2.0.4
   file_picker: ^10.3.10
   share_plus: ^12.0.1
+  # Renders the 3D scooter (assets/scooter_3d).
+  flutter_scene: ^0.25.2
+  # For hook/build.dart, which compiles the scooter's materials.
+  hooks: any
+  vector_math: any
   flutter_svg: ^2.0.17
 
 dev_dependencies:
@@ -125,6 +130,15 @@ flutter_launcher_icons:
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
+# Shaders the 3D scooter does not need, left out of the app.
+hooks:
+  user_defines:
+    flutter_scene:
+      material_features:
+        parallax_occlusion: false
+        canvas: false
+        terrain: false
+
 # The following section is specific to Flutter packages.
 flutter:
   config:
@@ -144,9 +158,25 @@ flutter:
     - assets/i18n/
     - assets/
     - assets/anim/
+    - assets/scooter_3d/
     - assets/icons/
     - assets/icons/material-symbols/
     - assets/fonts/licenses/
+    - flutter_scene_generated/
+    - path: flutter_scene_generated/metal_ios/
+      platforms:
+        - ios
+    - path: flutter_scene_generated/metal_desktop/
+      platforms:
+        - macos
+    - path: flutter_scene_generated/opengl_es_vulkan/
+      platforms:
+        - android
+        - linux
+        - windows
+    - path: flutter_scene_generated/opengl_es/
+      platforms:
+        - web
 
   fonts:
     - family: icomoon
@@ -161,6 +191,10 @@ flutter:
     - family: KodeMono
       fonts:
         - asset: assets/fonts/KodeMono-Regular.ttf
+    - family: D-DIN Condensed
+      fonts:
+        - asset: assets/fonts/D-DINCondensed-Bold.ttf
+          weight: 700
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/assets-and-images/#resolution-aware

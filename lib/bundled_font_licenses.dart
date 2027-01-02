@@ -16,4 +16,5 @@ const _bundledFonts = [
   (family: 'Inter', licenseAsset: 'assets/fonts/licenses/Inter-OFL.txt'),
   (family: 'Abel', licenseAsset: 'assets/fonts/licenses/Abel-OFL.txt'),
   (family: 'Kode Mono', licenseAsset: 'assets/fonts/licenses/KodeMono-OFL.txt'),
+  (family: 'D-DIN', licenseAsset: 'assets/fonts/licenses/D-DIN-OFL.txt'),
 ];

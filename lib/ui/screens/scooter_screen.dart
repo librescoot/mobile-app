@@ -12,13 +12,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:unustasis/ui/screens/home_screen.dart';
 import 'package:unustasis/ui/presentation/relative_time.dart';
 import 'package:unustasis/ui/screens/onboarding_screen.dart';
-import 'package:unustasis/ui/theme/scooter_colors.dart';
+import 'package:unustasis/domain/scooter_colors.dart';
+import 'package:unustasis/ui/scooter_look.dart';
 import 'package:unustasis/domain/saved_scooter.dart';
 import 'package:unustasis/domain/scooter_state.dart';
-import 'package:unustasis/ui/widgets/scooter_side_visual.dart';
+import 'package:unustasis/ui/widgets/scooter_circle_picture.dart';
 import 'package:unustasis/geo_helper.dart';
 import 'package:unustasis/scooter_service.dart';
-import 'package:unustasis/ui/widgets/color_picker_dialog.dart';
 import '../wide_layout.dart';
 
 /// Shared by the list screen and its cards.
@@ -747,30 +747,11 @@ class _SavedScooterCardBody extends StatelessWidget {
     this.onNavigateBack,
   });
 
-  void setColor(ScooterColorSelection selection, BuildContext context) async {
-    if (selection.isCustom) {
-      savedScooter.setCustomColor(selection.customColor!, matte: selection.matte);
-    } else {
-      savedScooter.color = selection.color;
-    }
-    if (!context.mounted) return;
-    final service = context.read<ScooterService>();
-    if (service.currentScooterId != savedScooter.id) return;
-    await SharedPreferencesAsync().setInt("color", selection.color);
-    if (context.mounted) service.scooterColor = selection.color;
-  }
-
   Future<void> _changeColor(BuildContext context) async {
     HapticFeedback.mediumImpact();
-    final selection = await showColorDialog(
-      savedScooter.color,
-      savedScooter.name,
-      context,
-      initialCustomColor: savedScooter.customColor,
-      initialCustomColorMatte: savedScooter.customColorMatte,
-    );
-    if (selection != null && context.mounted) {
-      setColor(selection, context);
+    final look = await pickScooterColor(context, savedScooter.colorSelection, savedScooter.name);
+    if (look != null && context.mounted) {
+      context.read<ScooterService>().paintSavedScooter(savedScooter.id, look);
       rebuild();
     }
   }
@@ -860,21 +841,11 @@ class _SavedScooterCardBody extends StatelessWidget {
                       child: SizedBox(
                         width: 264,
                         height: 160,
-                        child: ScooterSideVisual(
-                          imagePath: "images/scooter/side_${forceHover ? 9 : savedScooter.color}.webp",
+                        child: ScooterCirclePicture(
+                          forceHover ? const ScooterColorSelection(9) : savedScooter.colorSelection,
                           height: 160,
                           backdropDiameter: 264,
                           backdropColor: isLibrescoot ? _librescootBackdropColor(context) : null,
-                          eclipseBackdrop: !forceHover && !savedScooter.hasCustomColor && savedScooter.color == 7,
-                          renderedColor: forceHover
-                              ? null
-                              : savedScooter.customColor ??
-                                  (usesLayeredScooterArtwork(savedScooter.color)
-                                      ? layeredScooterColor(savedScooter.color)
-                                      : null),
-                          renderedColorMatte: savedScooter.hasCustomColor
-                              ? savedScooter.customColorMatte
-                              : layeredScooterColorIsMatte(savedScooter.color),
                         ),
                       ),
                     ),
@@ -1182,18 +1153,10 @@ class _SavedScooterListItemBody extends StatelessWidget {
                       padding: const EdgeInsets.all(8),
                       child: SizedBox(
                         width: MediaQuery.of(context).size.width * 0.28,
-                        child: ScooterSideVisual(
-                          imagePath: "images/scooter/side_${savedScooter.color}.webp",
+                        child: ScooterCirclePicture(
+                          savedScooter.colorSelection,
                           height: MediaQuery.of(context).size.width * 0.18,
                           backdropColor: isLibrescoot ? _librescootBackdropColor(context) : null,
-                          eclipseBackdrop: !savedScooter.hasCustomColor && savedScooter.color == 7,
-                          renderedColor: savedScooter.customColor ??
-                              (usesLayeredScooterArtwork(savedScooter.color)
-                                  ? layeredScooterColor(savedScooter.color)
-                                  : null),
-                          renderedColorMatte: savedScooter.hasCustomColor
-                              ? savedScooter.customColorMatte
-                              : layeredScooterColorIsMatte(savedScooter.color),
                         ),
                       ),
                     ),
@@ -1340,30 +1303,11 @@ class _SavedScooterListItemBody extends StatelessWidget {
 
   Future<void> _forget(BuildContext context) => forgetScooter(context, savedScooter, onListChanged: onListChanged);
 
-  void setColor(ScooterColorSelection selection, BuildContext context) async {
-    if (selection.isCustom) {
-      savedScooter.setCustomColor(selection.customColor!, matte: selection.matte);
-    } else {
-      savedScooter.color = selection.color;
-    }
-    if (!context.mounted) return;
-    final service = context.read<ScooterService>();
-    if (service.currentScooterId != savedScooter.id) return;
-    await SharedPreferencesAsync().setInt("color", selection.color);
-    if (context.mounted) service.scooterColor = selection.color;
-  }
-
   Future<void> _changeColor(BuildContext context) async {
     HapticFeedback.mediumImpact();
-    final selection = await showColorDialog(
-      savedScooter.color,
-      savedScooter.name,
-      context,
-      initialCustomColor: savedScooter.customColor,
-      initialCustomColorMatte: savedScooter.customColorMatte,
-    );
-    if (selection != null && context.mounted) {
-      setColor(selection, context);
+    final look = await pickScooterColor(context, savedScooter.colorSelection, savedScooter.name);
+    if (look != null && context.mounted) {
+      context.read<ScooterService>().paintSavedScooter(savedScooter.id, look);
       rebuild();
     }
   }

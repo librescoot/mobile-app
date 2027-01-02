@@ -10,7 +10,8 @@ import 'package:unustasis/domain/scooter_state.dart';
 import 'package:unustasis/scooter_service.dart';
 import 'package:unustasis/state/scooter_identity.dart';
 import 'package:unustasis/ui/screens/scooter_screen.dart';
-import 'package:unustasis/ui/widgets/scooter_side_visual.dart';
+import 'package:unustasis/ui/widgets/eclipse_backdrop.dart';
+import 'package:unustasis/ui/widgets/scooter_circle_picture.dart';
 
 import '../support/persistence_fakes.dart';
 
@@ -164,9 +165,9 @@ void main() {
     final service = _Service([scooter]);
     await _mount(tester, service);
 
-    final visual = tester.widget<ScooterSideVisual>(find.byType(ScooterSideVisual));
-    expect(visual.renderedColor, '#123456');
-    expect(visual.renderedColorMatte, isFalse);
+    final paint = tester.widget<ScooterCirclePicture>(find.byType(ScooterCirclePicture)).look.paint!;
+    expect(paint.hex, '#123456');
+    expect(paint.glossy, isTrue);
   });
 
   testWidgets('card hierarchy stays stable and labels disconnected scooters', (tester) async {
@@ -176,7 +177,7 @@ void main() {
 
     expect(find.text('Scooters'), findsOneWidget);
     expect(find.text('Your scooter is in drive mode! Vroom vroom!'), findsOneWidget);
-    final visual = find.byType(ScooterSideVisual);
+    final visual = find.byType(ScooterCirclePicture);
     expect(
       find.ancestor(
         of: visual,
@@ -325,7 +326,7 @@ void main() {
     );
     expect(
       find.ancestor(
-        of: find.byType(ScooterSideVisual),
+        of: find.byType(ScooterCirclePicture),
         matching: find.byWidgetPredicate(
           (widget) => widget is GestureDetector && widget.onLongPress != null,
         ),
@@ -351,11 +352,11 @@ void main() {
       findsOneWidget,
     );
 
-    final visuals = tester.widgetList<ScooterSideVisual>(find.byType(ScooterSideVisual)).toList();
+    final visuals = tester.widgetList<ScooterCirclePicture>(find.byType(ScooterCirclePicture)).toList();
     expect(visuals, hasLength(3));
-    final liveVisual = visuals.singleWhere((visual) => visual.imagePath.endsWith('side_0.webp'));
-    final cachedVisual = visuals.singleWhere((visual) => visual.imagePath.endsWith('side_2.webp'));
-    final stockVisual = visuals.singleWhere((visual) => visual.imagePath.endsWith('side_3.webp'));
+    final liveVisual = visuals.singleWhere((visual) => visual.look.color == 0);
+    final cachedVisual = visuals.singleWhere((visual) => visual.look.color == 2);
+    final stockVisual = visuals.singleWhere((visual) => visual.look.color == 3);
     expect(liveVisual.height, closeTo(412 * 0.18, 0.01));
     expect(liveVisual.backdropColor, const Color(0xFFB8DCDD));
     expect(cachedVisual.backdropColor, const Color(0xFFB8DCDD));
@@ -368,8 +369,8 @@ void main() {
     service.notifyListeners();
     await tester.pump();
     final unconfirmedLiveVisual = tester
-        .widgetList<ScooterSideVisual>(find.byType(ScooterSideVisual))
-        .singleWhere((visual) => visual.imagePath.endsWith('side_0.webp'));
+        .widgetList<ScooterCirclePicture>(find.byType(ScooterCirclePicture))
+        .singleWhere((visual) => visual.look.color == 0);
     expect(unconfirmedLiveVisual.backdropColor, isNull);
 
     service.identity
@@ -378,8 +379,8 @@ void main() {
     service.notifyListeners();
     await tester.pump();
     final stockLiveVisual = tester
-        .widgetList<ScooterSideVisual>(find.byType(ScooterSideVisual))
-        .singleWhere((visual) => visual.imagePath.endsWith('side_0.webp'));
+        .widgetList<ScooterCirclePicture>(find.byType(ScooterCirclePicture))
+        .singleWhere((visual) => visual.look.color == 0);
     expect(stockLiveVisual.backdropColor, isNull);
 
     for (final icon in tester.widgetList<Icon>(find.byIcon(Icons.more_horiz))) {
@@ -396,13 +397,14 @@ void main() {
     final service = _Service([eclipse, other]);
     await _mount(tester, service);
 
-    ScooterSideVisual eclipseVisual() => tester
-        .widgetList<ScooterSideVisual>(find.byType(ScooterSideVisual))
-        .singleWhere((visual) => visual.imagePath.endsWith('side_7.webp'));
-    expect(eclipseVisual().eclipseBackdrop, isTrue);
+    final backdrop = find.descendant(
+      of: find.byWidgetPredicate((widget) => widget is ScooterCirclePicture && widget.look.color == 7),
+      matching: find.byType(EclipseBackdrop),
+    );
+    expect(backdrop, findsOneWidget);
     await tester.tap(find.byIcon(Icons.list));
     await tester.pumpAndSettle();
-    expect(eclipseVisual().eclipseBackdrop, isTrue);
+    expect(backdrop, findsOneWidget);
   });
 
   testWidgets('confirmed Librescoot artwork keeps its subdued backdrop in dark mode', (tester) async {
@@ -410,7 +412,7 @@ void main() {
     final service = _Service([scooter]);
     await _mount(tester, service, brightness: Brightness.dark);
 
-    expect(tester.widget<ScooterSideVisual>(find.byType(ScooterSideVisual)).backdropColor, const Color(0xFF225661));
+    expect(tester.widget<ScooterCirclePicture>(find.byType(ScooterCirclePicture)).backdropColor, const Color(0xFF225661));
   });
 
   testWidgets('stale Bluetooth warning stays compact and opens guidance', (tester) async {

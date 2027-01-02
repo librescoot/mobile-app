@@ -1,22 +1,22 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 
-import 'package:unustasis/ui/theme/scooter_colors.dart';
+import '../../domain/scooter_colors.dart';
 
+/// A sample of [paint]: grainy where it is matte, with a highlight where it is glossy.
 class ScooterColorSwatch extends StatelessWidget {
-  const ScooterColorSwatch({
-    super.key,
-    required this.scooterColor,
-    required this.selected,
-    this.size = 64,
-  });
+  const ScooterColorSwatch(this.paint, {this.selected = false, this.size = 56, this.child, super.key});
 
-  final ScooterColor scooterColor;
+  final ScooterPaint paint;
   final bool selected;
   final double size;
+  final Widget? child;
 
   @override
   Widget build(BuildContext context) {
-    final color = scooterColor.displayColor;
+    final ScooterPaint(:color, :glossy) = paint;
+    final theme = Theme.of(context);
     return AnimatedContainer(
       duration: const Duration(milliseconds: 160),
       width: size,
@@ -25,107 +25,55 @@ class ScooterColorSwatch extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         border: Border.all(
-          color: selected ? Theme.of(context).colorScheme.primary : Theme.of(context).dividerColor,
+          color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurface.withValues(alpha: 0.25),
           width: selected ? 3 : 1,
         ),
       ),
       child: ClipOval(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            DecoratedBox(
-              key: ValueKey('scooter-color-fill-${scooterColor.value}'),
-              decoration: BoxDecoration(gradient: _baseGradient(color)),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color.lerp(color, Colors.white, 0.06)!,
+                color,
+                Color.lerp(color, Colors.black, glossy ? 0.2 : 0.08)!,
+              ],
             ),
-            if (scooterColor.finish == ScooterColorFinish.glossy)
-              DecoratedBox(
-                key: ValueKey('scooter-color-gloss-${scooterColor.value}'),
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: const Alignment(-0.65, -0.75),
-                    radius: 0.62,
-                    stops: const [0, 0.28, 0.62, 1],
-                    colors: [
-                      Colors.white.withValues(alpha: 0.28),
-                      Colors.white.withValues(alpha: 0.08),
-                      Colors.transparent,
-                      Colors.transparent,
-                    ],
-                  ),
-                ),
-              ),
-            if (scooterColor.finish == ScooterColorFinish.matte)
-              CustomPaint(
-                key: ValueKey('scooter-color-noise-${scooterColor.value}'),
-                painter: _MatteNoisePainter(),
-              ),
-            if (selected)
-              Align(
-                alignment: Alignment.bottomRight,
-                child: Container(
-                  margin: const EdgeInsets.all(3),
-                  padding: const EdgeInsets.all(2),
+          ),
+          child: glossy
+              ? DecoratedBox(
                   decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surface,
-                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      center: const Alignment(-0.45, -0.55),
+                      radius: 0.6,
+                      colors: [Colors.white.withValues(alpha: 0.55), Colors.white.withValues(alpha: 0)],
+                    ),
                   ),
-                  child: Icon(
-                    Icons.check,
-                    size: 15,
-                    color: Theme.of(context).colorScheme.onSurface,
-                  ),
-                ),
-              ),
-          ],
+                  child: child,
+                )
+              : CustomPaint(painter: const _Grain(), child: child),
         ),
       ),
     );
   }
-
-  Gradient _baseGradient(Color color) {
-    switch (scooterColor.finish) {
-      case ScooterColorFinish.matte:
-        return LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color.lerp(color, Colors.white, 0.06)!, color, Color.lerp(color, Colors.black, 0.08)!],
-        );
-      case ScooterColorFinish.glossy:
-        return LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          stops: const [0, 0.48, 1],
-          colors: [
-            Color.lerp(color, Colors.white, 0.05)!,
-            color,
-            Color.lerp(color, Colors.black, 0.2)!,
-          ],
-        );
-      case ScooterColorFinish.special:
-        return RadialGradient(
-          center: const Alignment(-0.35, -0.4),
-          radius: 1.1,
-          colors: [Color.lerp(color, Colors.white, 0.48)!, color, Color.lerp(color, Colors.black, 0.42)!],
-        );
-    }
-  }
 }
 
-class _MatteNoisePainter extends CustomPainter {
+class _Grain extends CustomPainter {
+  const _Grain();
+
   @override
   void paint(Canvas canvas, Size size) {
-    var seed = 0x5EED;
-    final light = Paint()..color = Colors.white.withValues(alpha: 0.075);
-    final dark = Paint()..color = Colors.black.withValues(alpha: 0.055);
-    for (var index = 0; index < 150; index++) {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      final x = (seed / 0x7fffffff) * size.width;
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      final y = (seed / 0x7fffffff) * size.height;
-      canvas.drawCircle(Offset(x, y), index.isEven ? 0.7 : 0.5, index.isEven ? light : dark);
+    final random = Random(7);
+    final light = Paint()..color = Colors.white.withValues(alpha: 0.1);
+    final dark = Paint()..color = Colors.black.withValues(alpha: 0.08);
+    for (var i = 0; i < 180; i++) {
+      final at = Offset(random.nextDouble() * size.width, random.nextDouble() * size.height);
+      canvas.drawCircle(at, 0.6, i.isEven ? light : dark);
     }
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(_Grain oldDelegate) => false;
 }
