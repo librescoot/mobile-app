@@ -28,6 +28,10 @@ abstract interface class ScooterActionEffects {
   void rssiChanged(int value);
   void failed(Object error, StackTrace stack);
 
+  /// A blinker command reached the scooter, hazard flashes included. The
+  /// scooter itself does not report its blinkers.
+  void blinked(bool left, bool right);
+
   /// Proximity would have unlocked, but more than one scooter with auto-unlock
   /// is in range. Reported once per episode.
   void autoUnlockRefused();
@@ -130,7 +134,8 @@ class ScooterActions {
   /// False means no native command write was invoked. Once write is invoked,
   /// any later error propagates: retrying that uncertain actuation is unsafe.
   Future<bool> dispatchExplicitAction(
-      SessionConnection connection, EventType kind) async {
+      SessionConnection connection, EventType kind,
+      {EventSource source = EventSource.background}) async {
     var issued = false;
     try {
       if (!canDispatchExplicitAction(connection)) return false;
@@ -138,11 +143,13 @@ class ScooterActions {
       target.onWriteIssued = () => issued = true;
       switch (kind) {
         case EventType.lock:
-          await _lock(target, false, EventSource.background);
+          await _lock(target, false, source);
         case EventType.unlock:
-          await _unlock(target, false, EventSource.background);
+          await _unlock(target, false, source);
         case EventType.openSeat:
-          await _seat(target, EventSource.app); // Existing native seat source.
+          // Native seat openings have always been logged as the app's.
+          await _seat(target,
+              source == EventSource.background ? EventSource.app : source);
         default:
           return false;
       }
@@ -407,10 +414,14 @@ class ScooterActions {
   Future<void> disarmAlarm() => _command(
       _capture(), (d, r, c) => commands.disarmAlarmCommand(d, r, isCurrent: c));
 
-  Future<void> _blink(_Target t, bool left, bool right) => _command(
-      t,
-      (d, r, c) =>
-          commands.blinkCommand(d, r, left: left, right: right, isCurrent: c));
+  Future<void> _blink(_Target t, bool left, bool right) async {
+    await _command(
+        t,
+        (d, r, c) => commands.blinkCommand(d, r,
+            left: left, right: right, isCurrent: c));
+    effects.blinked(left, right);
+  }
+
   Future<void> blink({required bool left, required bool right}) =>
       _blink(_capture(), left, right);
   Future<void> _hazard(_Target t, int times) async {

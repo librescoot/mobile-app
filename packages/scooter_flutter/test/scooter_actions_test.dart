@@ -132,6 +132,7 @@ class Effects implements ScooterActionEffects {
   final events = <ActionEvent>[];
   final warnings = <HandlebarWarning>[];
   final errors = <Object>[];
+  final blinks = <(bool, bool)>[];
   void Function()? onAck, onRssi, onCooldown, onWarning;
   @override
   void acknowledged(ActionEvent event) {
@@ -162,6 +163,11 @@ class Effects implements ScooterActionEffects {
   @override
   void failed(Object error, StackTrace stack) {
     errors.add(error);
+  }
+
+  @override
+  void blinked(bool left, bool right) {
+    blinks.add((left, right));
   }
 
   @override
@@ -697,6 +703,24 @@ void main() {
     });
   }
 
+  for (final kind in [EventType.lock, EventType.unlock, EventType.openSeat]) {
+    test('explicit $kind records Tasker as the source', () {
+      fakeAsync((time) {
+        final h = Harness(time);
+        bool? issued;
+        h.actions
+            .dispatchExplicitAction(h.session.currentConnection!, kind,
+                source: EventSource.tasker)
+            .then((value) => issued = value);
+        time.flushMicrotasks();
+        expect(issued, isTrue);
+        expect(h.effects.events.single.kind, kind);
+        expect(h.effects.events.single.source, EventSource.tasker);
+        h.dispose();
+      });
+    });
+  }
+
   test(
       'unlock trace preserves captured SOC/source/settings and unawaited seat ACK',
       () {
@@ -759,6 +783,21 @@ void main() {
       });
     });
   }
+  test('blinks are reported once they have reached the scooter', () {
+    fakeAsync((time) {
+      final h = Harness(time);
+      h.actions.hazard();
+      time.elapse(const Duration(seconds: 1));
+      expect(h.effects.blinks, [(true, true), (false, false)]);
+
+      h.effects.blinks.clear();
+      h.wire.onWrite = (_) async => throw StateError('write');
+      h.actions.blink(left: true, right: false).catchError((_) {});
+      time.flushMicrotasks();
+      expect(h.effects.blinks, isEmpty);
+      h.dispose();
+    });
+  });
   test('basic commands are not globally serialized', () {
     fakeAsync((time) {
       final h = Harness(time);

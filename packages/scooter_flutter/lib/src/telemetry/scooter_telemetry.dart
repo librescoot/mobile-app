@@ -85,6 +85,8 @@ class ScooterTelemetry {
   bool _disposed = false;
   ScooterState? state = ScooterState.disconnected;
 
+  CharacteristicRepository? get currentRepository =>
+      _connection?.isCurrent == true ? _repository : null;
   bool get alarmAvailable => _repository?.alarmAvailable ?? false;
   bool get otaAvailable =>
       (_repository?.otaAvailable ?? false) &&
@@ -101,6 +103,15 @@ class ScooterTelemetry {
 
   bool _current(SessionConnection connection) =>
       identical(_connection, connection) && connection.isCurrent;
+
+  /// A check that stays true only while the connection current at this call
+  /// is still the current one. A reconnect, even to the same scooter, makes it
+  /// false, so values cached by the new connection are never taken for this
+  /// one's.
+  bool Function() connectionGuard() {
+    final connection = _connection;
+    return () => connection != null && _current(connection);
+  }
 
   void _notify(SessionConnection connection) {
     if (!_current(connection)) return;
@@ -213,6 +224,20 @@ class ScooterTelemetry {
       return;
     }
     identity.refreshOdometer(repository,
+        onUpdate: () => _notify(connection),
+        isCurrent: () => _current(connection));
+  }
+
+  /// Reads the odometer now, for logging it with an event. Null when not
+  /// connected, when the scooter has no odometer characteristic, or when the
+  /// read fails.
+  Future<int?> readOdometer() async {
+    final connection = _connection;
+    final repository = _repository;
+    if (connection == null || repository == null || !_current(connection)) {
+      return null;
+    }
+    return identity.readOdometerNow(repository,
         onUpdate: () => _notify(connection),
         isCurrent: () => _current(connection));
   }
@@ -419,16 +444,16 @@ class ScooterTelemetry {
       SessionConnection connection, CharacteristicRepository repository) async {
     bool current() =>
         _current(connection) && identical(_repository, repository);
-    if (identity.isLibrescoot == true) {
-      await identity.refreshImxVersion(repository, isCurrent: current);
-      if (!current()) return;
-      final imxVersion = identity.imxVersion;
-      if (imxVersion != null) {
-        // Only a librescoot system answers with a version over usock.
-        _log.info('nRF ${identity.nrfVersion} runs a $imxVersion system');
-      } else {
-        _log.info('No system version answer; keeping the firmware identity');
-      }
+    await identity.refreshImxVersion(repository, isCurrent: current);
+    if (!current()) return;
+    final imxVersion = identity.imxVersion;
+    if (imxVersion != null) {
+      // Only a librescoot system answers with a version over usock, whatever
+      // the nRF build string says.
+      _log.info('nRF ${identity.nrfVersion} runs a $imxVersion system');
+      identity.isLibrescoot = true;
+    } else if (identity.isLibrescoot == true) {
+      _log.info('No system version answer; keeping the firmware identity');
     }
     effects.cachePatch(connection.id,
         TelemetryCachePatch(isLibrescoot: identity.isLibrescoot));
@@ -454,6 +479,7 @@ class ScooterTelemetry {
     identity.supportsHibernateFor = false;
     identity.supportsScheduledHibernation = false;
     identity.supportsApnConfig = false;
+    identity.supportsBatteryIdentity = false;
     identity.supportsBondForget = false;
     identity.supportsBatteryKeepActive = false;
     identity.supportsAlarmControl = false;

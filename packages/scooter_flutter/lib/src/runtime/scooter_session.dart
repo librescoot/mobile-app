@@ -166,6 +166,21 @@ class ScooterSession {
     device = null;
   }
 
+  /// Drops the link, the target and any attempt under way. Nothing connects
+  /// until the next explicit request or [start].
+  void release() {
+    _intentGeneration++;
+    _attemptGeneration++;
+    stopAutoRestart();
+    effects.invalidateTelemetry();
+    _connectionAttempt = null;
+    _connectingScooterId = null;
+    foundScooter = false;
+    setConnected(false, notify: false);
+    disconnectAndClearDevice();
+    if (scanning) unawaited(flutterBluePlus.stopScan());
+  }
+
   StreamSubscription<BluetoothConnectionState>? _connectionStateSubscription;
 
   Future<void> connectToScooterId(

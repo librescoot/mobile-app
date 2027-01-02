@@ -589,6 +589,46 @@ void main() {
     expect(h.telemetry.identity.odometerMeters, isNull);
   });
 
+  test('readOdometer returns a fresh reading only for the current connection',
+      () async {
+    final h = _Harness(optional: false);
+    addTearDown(h.dispose);
+    final r = await h.connect('A');
+    r['odometer'].reads.single.complete([1, 2, 0, 0, 99]);
+    await _flush();
+    final fresh = h.telemetry.readOdometer();
+    r['odometer'].reads.last.complete([0x10, 0x27, 0, 0]);
+    expect(await fresh, 10000);
+    expect(h.telemetry.identity.odometerMeters, 10000);
+    final stale = h.telemetry.readOdometer();
+    await h.connect('B');
+    r['odometer'].reads.last.complete([88, 0, 0, 0]);
+    expect(await stale, isNull);
+    h.telemetry.invalidate();
+    expect(await h.telemetry.readOdometer(), isNull);
+  });
+
+  test('connectionGuard ends with its connection, even on the same scooter',
+      () async {
+    final h = _Harness(optional: false);
+    addTearDown(h.dispose);
+    expect(h.telemetry.connectionGuard()(), isFalse,
+        reason: 'nothing connected');
+    await h.connect('A');
+    final first = h.telemetry.connectionGuard();
+    expect(first(), isTrue);
+    await h.connect('A');
+    expect(first(), isTrue,
+        reason: 'connecting to the linked scooter keeps it');
+    h.devices.single.drop();
+    await h.connect('A');
+    expect(first(), isFalse, reason: 'a reconnect to A is a new connection');
+    final second = h.telemetry.connectionGuard();
+    expect(second(), isTrue);
+    h.telemetry.invalidate();
+    expect(second(), isFalse);
+  });
+
   test('seed retains non-protection cache and two cached capabilities',
       () async {
     final h = _Harness();
@@ -794,7 +834,7 @@ void main() {
 
   test('stock firmware is never reported for its missing extended channel',
       () async {
-    final h = _Harness();
+    final h = _Harness(imxVersion: null);
     addTearDown(h.dispose);
     final r = await h.connect('A');
     _firmware(r, 'stock');
@@ -813,7 +853,7 @@ void main() {
   });
 
   test('stock firmware disables all capabilities without probes', () async {
-    final h = _Harness();
+    final h = _Harness(imxVersion: null);
     addTearDown(h.dispose);
     final r = await h.connect('A');
     _firmware(r, 'stock');
@@ -825,6 +865,18 @@ void main() {
     expect(h.effects.patches.first.$2.isLibrescoot, false);
     expect(h.effects.patches.last.$2.supportsAlarmControl, false);
     expect(h.effects.patches.last.$2.capabilityGroups, isEmpty);
+  });
+
+  test('a system that answers its version is librescoot whatever the nRF says',
+      () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    final r = await h.connect('A');
+    _firmware(r, 'stock');
+    await _flush();
+
+    expect(h.telemetry.identity.isLibrescoot, true);
+    expect(h.queries, _queryOrder);
   });
 
   test('iMX version does not leak between scooter connections', () async {
@@ -842,15 +894,15 @@ void main() {
     stock.imxVersionCharacteristic =
         stock.chars['imxVersion'] = _Characteristic(answer: const []);
     stock['state'].text('parked');
-    _firmware(stock);
+    _firmware(stock, 'stock');
     await _flush();
 
     expect(h.telemetry.identity.imxVersion, isNull);
-    expect(h.telemetry.identity.isLibrescoot, true);
+    expect(h.telemetry.identity.isLibrescoot, false);
     final verdictPatch = h.effects.patches.lastWhere(
       (patch) => patch.$1 == 'B' && patch.$2.isLibrescoot != null,
     );
-    expect(verdictPatch.$2.isLibrescoot, true);
+    expect(verdictPatch.$2.isLibrescoot, false);
   });
 
   test('a missing system version does not discard confirmed capabilities',

@@ -6,10 +6,17 @@ import 'package:scooter_flutter/activity_store.dart';
 // ignore: must_be_immutable
 class Preferences extends Fake implements SharedPreferencesAsync {
   bool? enabled;
-  final logs = <String>[];
+  // Backing store shared by every store that uses this instance, standing in
+  // for the process-wide platform preferences that several isolates write.
+  final values = <String, Object>{};
   Completer<void>? gate;
   Object? failure;
   final keys = <String>[];
+  List<String> get logs => [
+        ...(values['eventLogs'] as List<String>? ?? []),
+        for (final key in values.keys.toList()..sort())
+          if (key.startsWith('eventLog.')) values[key] as String,
+      ];
   @override
   Future<bool?> getBool(String key) async {
     keys.add(key);
@@ -25,30 +32,29 @@ class Preferences extends Fake implements SharedPreferencesAsync {
   @override
   Future<List<String>?> getStringList(String key) async {
     keys.add(key);
-    return logs.toList();
+    return (values[key] as List<String>?)?.toList();
   }
 
   @override
-  Future<void> setStringList(String key, List<String> value) async {
-    keys.add(key);
+  Future<void> setString(String key, String value) async {
+    keys.add(key.startsWith('eventLog.') ? 'eventLog.*' : key);
     await gate?.future;
     if (failure != null) throw failure!;
-    logs
-      ..clear()
-      ..addAll(value);
+    values[key] = value;
   }
 
   @override
-  Future<void> remove(String key) async {
-    keys.add(key);
-    logs.clear();
-  }
-}
+  Future<Map<String, Object?>> getAll({Set<String>? allowList}) async =>
+      Map.of(values);
 
-// ignore: must_be_immutable
-class _FailingRemovePreferences extends Preferences {
   @override
-  Future<void> remove(String key) async => throw StateError('disk');
+  Future<Set<String>> getKeys({Set<String>? allowList}) async =>
+      values.keys.toSet();
+
+  @override
+  Future<void> clear({Set<String>? allowList}) async {
+    values.removeWhere((key, _) => allowList!.contains(key));
+  }
 }
 
 void main() {
@@ -91,90 +97,102 @@ void main() {
     await store.pendingWrites;
     expect(prefs.logs, hasLength(2));
     expect(locations, 2);
-    expect(prefs.keys.toSet(), {'eventLogs', 'eventLoggingEnabled'});
+    expect(prefs.keys.toSet(), {'eventLog.*', 'eventLogs', 'eventLoggingEnabled'});
   });
-  test('completion is enqueue-only and clear waits for in-flight appends',
+  test('completion is enqueue-only and clear runs after pending writes',
       () async {
     prefs.gate = Completer<void>();
     await store.logEvent(eventType: EventType.lock);
     expect(prefs.logs, isEmpty);
-    var cleared = false;
-    final clear = store.clearEventLogs().then((_) => cleared = true);
-    await Future<void>.delayed(Duration.zero);
-    expect(cleared, isFalse);
+    final cleared = store.clearEventLogs();
     prefs.gate!.complete();
-    await clear;
-    await store.pendingWrites;
+    await cleared;
     expect(prefs.logs, isEmpty);
   });
-  test('a failed write does not block later writes', () async {
-    prefs.failure = StateError('disk');
-    await store.logEvent(eventType: EventType.lock);
-    await store.pendingWrites;
-    expect(prefs.logs, isEmpty);
-    prefs.failure = null;
-    await store.logEvent(eventType: EventType.unlock);
-    await store.pendingWrites;
-    expect((await store.getEventLogs()).map((e) => e.eventType),
-        [EventType.unlock]);
-    expect(locations, 2);
-  });
-  test('a failed clear reports its failure and does not block later writes',
+  test('clear removes legacy and per-entry logs but keeps other preferences',
       () async {
-    final failing = _FailingRemovePreferences();
-    store = ActivityStore(
-        preferences: failing,
+    prefs.values['eventLogs'] = [
+      LogEntry(
+              timestamp: DateTime.utc(2025),
+              eventType: EventType.lock,
+              source: EventSource.app,
+              scooterId: 'old')
+          .toJsonString()
+    ];
+    prefs.values['savedScooters'] = '{}';
+    await store.logEvent(eventType: EventType.unlock);
+    await store.clearEventLogs();
+    expect(await store.getEventLogs(), isEmpty);
+    expect(prefs.values.keys, ['savedScooters']);
+  });
+  test('legacy list entries are read before per-entry logs', () async {
+    prefs.values['eventLogs'] = [
+      for (final id in ['old1', 'old2'])
+        LogEntry(
+                timestamp: DateTime.utc(2025),
+                eventType: EventType.lock,
+                source: EventSource.app,
+                scooterId: id)
+            .toJsonString()
+    ];
+    await store.logEvent(eventType: EventType.unlock, scooterId: 'new');
+    await store.pendingWrites;
+    final entries = await store.getEventLogs();
+    expect(entries.map((e) => e.scooterId), ['old1', 'old2', 'new']);
+    expect(entries.first.timestamp, DateTime.utc(2025));
+    expect(prefs.values['eventLogs'], hasLength(2));
+  });
+  test('stores sharing preferences interleave writes without losing entries',
+      () async {
+    // Two stores model two isolates: separate queues, shared platform store.
+    final other = ActivityStore(
+        preferences: prefs,
         checkLocationPermission: () async => false,
         readLocation: () async => null,
         locationFailed: errors.add);
-    await expectLater(store.clearEventLogs(), throwsStateError);
-    await store.logEvent(eventType: EventType.lock);
-    await store.pendingWrites;
-    expect(failing.logs, hasLength(1));
+    prefs.gate = Completer<void>();
+    for (var i = 0; i < 20; i++) {
+      await store.logEvent(eventType: EventType.lock, scooterId: 'A$i');
+      await other.logEvent(eventType: EventType.unlock, scooterId: 'B$i');
+    }
+    prefs.gate!.complete();
+    await Future.wait([store.pendingWrites, other.pendingWrites]);
+    final ids = (await store.getEventLogs()).map((e) => e.scooterId).toList();
+    expect(ids, hasLength(40));
+    expect(ids.where((id) => id.startsWith('A')),
+        [for (var i = 0; i < 20; i++) 'A$i']);
+    expect(ids.where((id) => id.startsWith('B')),
+        [for (var i = 0; i < 20; i++) 'B$i']);
   });
-  test('the log keeps only the newest maxEventLogs entries', () async {
-    store.locationPermission = false;
-    final old = LogEntry(
-        timestamp: DateTime.utc(2024),
-        eventType: EventType.lock,
-        source: EventSource.app,
-        scooterId: 'old');
-    prefs.logs.addAll([
-      for (var i = 0; i < ActivityStore.maxEventLogs; i++) old.toJsonString()
-    ]);
-    await store.logEvent(eventType: EventType.unlock, scooterId: 'new');
+  test('a failed write loses only its own entry', () async {
+    prefs.failure = StateError('disk');
+    await store.logEvent(eventType: EventType.lock, scooterId: 'A');
     await store.pendingWrites;
-    final logs = await store.getEventLogs();
-    expect(logs, hasLength(ActivityStore.maxEventLogs));
-    expect(logs.last.scooterId, 'new');
+    expect(prefs.logs, isEmpty);
+    prefs.failure = null;
+    await store.logEvent(eventType: EventType.unlock, scooterId: 'B');
+    await store.pendingWrites;
+    expect((await store.getEventLogs()).map((e) => e.scooterId), ['B']);
   });
-  test(
-      'a permission failure drops only its event; location acquisition failures are caught',
+  test('permission and location failures still log the event without location',
       () async {
-    var permissionFailures = 1;
     store = ActivityStore(
         preferences: prefs,
-        checkLocationPermission: () async {
-          if (permissionFailures-- > 0) throw StateError('permission');
-          return false;
-        },
+        checkLocationPermission: () async => throw StateError('permission'),
         readLocation: () async => const LatLng(1, 2),
         locationFailed: errors.add);
     await store.logEvent(eventType: EventType.lock);
     await store.pendingWrites;
-    expect(errors, isEmpty);
-    expect(prefs.logs, isEmpty);
-    await store.logEvent(eventType: EventType.unlock);
-    await store.pendingWrites;
-    expect((await store.getEventLogs()).single.eventType, EventType.unlock);
+    expect(errors, hasLength(1));
+    expect((await store.getEventLogs()).single.location, isNull);
     store = ActivityStore(
         preferences: prefs,
         checkLocationPermission: () async => true,
         readLocation: () async => throw StateError('location'),
         locationFailed: errors.add);
-    await store.logEvent(eventType: EventType.lock);
+    await store.logEvent(eventType: EventType.unlock);
     await store.pendingWrites;
-    expect(errors, hasLength(1));
+    expect(errors, hasLength(2));
     expect((await store.getEventLogs()).last.location, isNull);
   });
   test(
@@ -196,5 +214,57 @@ void main() {
     await store.pendingWrites;
     expect(store.locationPermission, isTrue);
     expect(other.locationPermission, isFalse);
+  });
+
+  test('readings are awaited in order and keep the event timestamp', () async {
+    final odometer = Completer<EventReadings?>();
+    final at = DateTime.utc(2027, 1, 2, 3);
+    await store.logEvent(
+        eventType: EventType.lock,
+        scooterId: 'A',
+        timestamp: at,
+        readings: odometer.future);
+    await store.logEvent(eventType: EventType.openSeat, scooterId: 'A');
+    await Future<void>.delayed(Duration.zero);
+    expect(prefs.logs, isEmpty);
+    odometer.complete(const EventReadings(
+        odometerMeters: 1500,
+        cycles1: 9,
+        trip: LoggedTrip(meters: 800, seconds: 120)));
+    await store.pendingWrites;
+    final entries = await store.getEventLogs();
+    expect(
+        entries.map((e) => e.eventType), [EventType.lock, EventType.openSeat]);
+    expect(entries.first.timestamp, at);
+    expect(entries.first.odometerMeters, 1500);
+    expect(entries.first.cycles1, 9);
+    expect(entries.first.trip!.seconds, 120);
+    expect(entries.last.odometerMeters, isNull);
+  });
+
+  test('failed readings still log the event and do not poison the queue',
+      () async {
+    await store.logEvent(
+        eventType: EventType.unlock,
+        scooterId: 'A',
+        readings: Future.error(StateError('gone')));
+    await store.logEvent(eventType: EventType.lock, scooterId: 'A');
+    await store.pendingWrites;
+    final entries = await store.getEventLogs();
+    expect(entries, hasLength(2));
+    expect(entries.first.odometerMeters, isNull);
+  });
+
+  test('navigation destinations are stored with the entry', () async {
+    await store.logEvent(
+        eventType: EventType.navigate,
+        scooterId: 'A',
+        destination: const LoggedDestination(
+            location: LatLng(5, 6), via: NavigationDispatch.queued));
+    await store.pendingWrites;
+    final entry = (await store.getEventLogs()).single;
+    expect(entry.location, const LatLng(1, 2));
+    expect(entry.destination!.location, const LatLng(5, 6));
+    expect(entry.destination!.via, NavigationDispatch.queued);
   });
 }
