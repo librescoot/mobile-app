@@ -11,8 +11,10 @@ import '../ble/scooter_reader.dart';
 class BatteryState {
   BatterySnapshot get snapshot => BatterySnapshot(
         primarySOC: primarySOC,
+        primaryPresent: primaryPresent,
         primaryCycles: primaryCycles,
         secondarySOC: secondarySOC,
+        secondaryPresent: secondaryPresent,
         secondaryCycles: secondaryCycles,
         cbbSOC: cbbSOC,
         cbbVoltage: cbbVoltage,
@@ -26,8 +28,13 @@ class BatteryState {
   final _log = Logger('BatteryState');
 
   int? primarySOC;
+
+  /// Whether there is a battery in the slot: a drained one reports the same
+  /// charge as an empty slot.
+  bool? primaryPresent;
   int? primaryCycles;
   int? secondarySOC;
+  bool? secondaryPresent;
   int? secondaryCycles;
   int? cbbSOC;
   int? cbbVoltage;
@@ -76,6 +83,14 @@ class BatteryState {
       if (!current()) return;
       onUpdate();
     }));
+    if (chars.primaryPresentCharacteristic case final characteristic?) {
+      _subscriptions.add(
+          subscribeToIntValue(characteristic, 'Primary Present', (value) {
+        if (!current()) return;
+        primaryPresent = value == 1;
+        onUpdate();
+      }, singleByte: true));
+    }
     _subscriptions.add(subscribeToIntValue(
         chars.primaryCyclesCharacteristic!, 'Primary Cycles', (cycles) {
       if (!current()) return;
@@ -92,6 +107,14 @@ class BatteryState {
       if (!current()) return;
       onUpdate();
     }));
+    if (chars.secondaryPresentCharacteristic case final characteristic?) {
+      _subscriptions.add(
+          subscribeToIntValue(characteristic, 'Secondary Present', (value) {
+        if (!current()) return;
+        secondaryPresent = value == 1;
+        onUpdate();
+      }, singleByte: true));
+    }
     _subscriptions.add(subscribeToIntValue(
         chars.secondaryCyclesCharacteristic!, 'Secondary Cycles', (cycles) {
       if (!current()) return;

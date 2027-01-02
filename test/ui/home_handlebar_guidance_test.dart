@@ -89,6 +89,8 @@ class _Service extends ChangeNotifier implements ScooterService {
   @override
   final BatteryState battery = BatteryState();
   @override
+  ({bool primary, bool secondary}) get batteriesInstalled => (primary: false, secondary: false);
+  @override
   bool get scanning => false;
   final warnings = StreamController<HandlebarWarning>.broadcast(sync: true);
   @override

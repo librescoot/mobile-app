@@ -124,8 +124,11 @@ class _Repository extends CharacteristicRepository {
   _Repository(super.scooter,
       {bool optional = true, String? imxVersion = 'v1.15.0'}) {
     primarySOCCharacteristic = chars['primarySOC'] = _Characteristic();
+    primaryPresentCharacteristic = chars['primaryPresent'] = _Characteristic();
     primaryCyclesCharacteristic = chars['primaryCycles'] = _Characteristic();
     secondarySOCCharacteristic = chars['secondarySOC'] = _Characteristic();
+    secondaryPresentCharacteristic =
+        chars['secondaryPresent'] = _Characteristic();
     secondaryCyclesCharacteristic =
         chars['secondaryCycles'] = _Characteristic();
     cbbSOCCharacteristic = chars['cbbSOC'] = _Characteristic();
@@ -409,6 +412,8 @@ void main() {
       expect(after.battery.secondarySOC, before.battery.secondarySOC);
       expect(after.battery.cbbSOC, before.battery.cbbSOC);
       expect(after.battery.auxSOC, before.battery.auxSOC);
+      expect(after.battery.primaryPresent, isNull);
+      expect(after.battery.secondaryPresent, isNull);
       expect(after.battery.primaryCycles, isNull);
       expect(after.battery.secondaryCycles, isNull);
       expect(after.battery.cbbVoltage, isNull);
@@ -477,6 +482,8 @@ void main() {
       r[name].number(81);
       expect(h.effects.trace, ['cache:A', 'ping:A', 'notify']);
     }
+    r['primaryPresent'].values.deliver([1]);
+    r['secondaryPresent'].values.deliver([0]);
     r['primaryCycles'].number(190);
     r['secondaryCycles'].number(75);
     r['cbbVoltage'].number(3700999);
@@ -490,6 +497,8 @@ void main() {
     expect(s.battery.cbbVoltage, 3700);
     expect(s.battery.cbbCapacity, 3000);
     expect(s.battery.auxVoltage, 15000);
+    expect(s.battery.primaryPresent, true);
+    expect(s.battery.secondaryPresent, false);
     expect(s.battery.primaryCycles, 190);
     expect(s.battery.secondaryCycles, 75);
     expect(s.battery.cbbCharging, true);

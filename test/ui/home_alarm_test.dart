@@ -7,6 +7,7 @@ import 'package:flutter_i18n/flutter_i18n.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:unustasis/domain/saved_scooter.dart';
 import 'package:unustasis/service/onboarding_preferences.dart';
 import 'package:scooter_core/scooter_core.dart';
 import 'package:scooter_flutter/scooter_flutter.dart';
@@ -80,6 +81,10 @@ class _Service extends ChangeNotifier implements ScooterService {
   TripCounterSnapshot? get cachedTripCounter => null;
   @override
   bool get scanning => false;
+  @override
+  final Map<String, SavedScooter> savedScooters = {};
+  @override
+  ({bool primary, bool secondary}) get batteriesInstalled => (primary: false, secondary: false);
   @override
   Stream<HandlebarWarning> get actionWarnings => const Stream.empty();
   int stops = 0;

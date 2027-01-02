@@ -103,7 +103,7 @@ void main() {
           body: DashboardMetricsSummary(
             odometerMeters: 123456789,
             trip: _trip(),
-            primarySOC: 0,
+            primarySOC: null,
             secondarySOC: 87,
             dataIsOld: false,
             onRideTap: () {},
@@ -114,7 +114,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // The empty bay reads as "no battery", not "flat battery".
     expect(find.text('—'), findsOneWidget);
     expect(find.text('0'), findsNothing);
     expect(find.text('87'), findsOneWidget);

@@ -141,7 +141,9 @@ class ScooterTelemetry {
   void seed(CachedTelemetry cache) {
     vehicle.cancelSubscriptions();
     refetchCache(cache);
+    battery.primaryPresent = null;
     battery.primaryCycles = null;
+    battery.secondaryPresent = null;
     battery.secondaryCycles = null;
     battery.cbbVoltage = null;
     battery.cbbCapacity = null;

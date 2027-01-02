@@ -551,10 +551,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   ),
                                   child: DashboardBatterySummary(
                                     primarySOC: context.select<ScooterService, int?>(
-                                      (service) => service.battery.primarySOC,
+                                      (service) => service.batteriesInstalled.primary ? service.battery.primarySOC : null,
                                     ),
                                     secondarySOC: context.select<ScooterService, int?>(
-                                      (service) => service.battery.secondarySOC,
+                                      (service) =>
+                                          service.batteriesInstalled.secondary ? service.battery.secondarySOC : null,
                                     ),
                                     dataIsOld: context.select<ScooterService, DateTime?>(
                                               (service) => service.identity.lastPing,
@@ -576,8 +577,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 selector: (context, service) => (
                                   odometerMeters: service.odometerMeters ?? service.cachedOdometerMeters,
                                   trip: service.tripCounter ?? service.cachedTripCounter,
-                                  primarySOC: service.battery.primarySOC,
-                                  secondarySOC: service.battery.secondarySOC,
+                                  primarySOC: service.batteriesInstalled.primary ? service.battery.primarySOC : null,
+                                  secondarySOC:
+                                      service.batteriesInstalled.secondary ? service.battery.secondarySOC : null,
                                   dataIsOld: service.identity.lastPing == null ||
                                       service.identity.lastPing!.difference(DateTime.now()).inMinutes.abs() > 5,
                                 ),
@@ -1012,8 +1014,9 @@ class DashboardMetricsSummary extends StatelessWidget {
 
   final int? odometerMeters;
   final TripCounterSnapshot? trip;
-  final int? primarySOC;
-  final int? secondarySOC;
+
+  /// In percent, null for an empty slot.
+  final int? primarySOC, secondarySOC;
   final bool dataIsOld;
   final VoidCallback onRideTap;
   final VoidCallback onRangeTap;
@@ -1030,17 +1033,8 @@ class DashboardMetricsSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final accent = dataIsOld ? colors.onSurfaceVariant : colors.primary;
-    final secondaryPresent = secondarySOC != null && secondarySOC! > 0;
-    // Firmware reports a charge of zero for a bay with no pack in it, so zero
-    // reads as "no battery" rather than "flat battery".
-    final primaryPresent = primarySOC != null && primarySOC! > 0;
-    final socs = [
-      if (primaryPresent) primarySOC,
-      if (secondaryPresent) secondarySOC,
-    ].whereType<int>().toList();
+    final socs = [primarySOC, secondarySOC].nonNulls;
     final range = socs.isEmpty ? null : (socs.fold<int>(0, (total, soc) => total + soc) * 0.45).round();
-    final primaryReadout = primaryPresent ? primarySOC : null;
-    final secondaryReadout = secondaryPresent ? secondarySOC : null;
     final tripValue = trip == null ? '—' : (trip!.distanceMeters / 1000).toStringAsFixed(1);
     final odometerValue = odometerMeters == null ? '—' : (odometerMeters! / 1000).toStringAsFixed(1);
     final ridingTime = trip == null
@@ -1186,10 +1180,10 @@ class DashboardMetricsSummary extends StatelessWidget {
                   textBaseline: TextBaseline.alphabetic,
                   children: [
                     const SizedBox(width: chevronInset),
-                    ...battery(primaryReadout),
-                    if (secondaryPresent) ...[
+                    ...battery(primarySOC),
+                    if (secondarySOC != null) ...[
                       const SizedBox(width: 12),
-                      ...battery(secondaryReadout),
+                      ...battery(secondarySOC),
                     ],
                     const SizedBox(width: 28),
                     symbol('route'),
@@ -1261,8 +1255,8 @@ class DashboardBatterySummary extends StatelessWidget {
     super.key,
   });
 
-  final int? primarySOC;
-  final int? secondarySOC;
+  /// In percent, null for an empty slot.
+  final int? primarySOC, secondarySOC;
   final bool dataIsOld;
 
   @override
@@ -1272,7 +1266,7 @@ class DashboardBatterySummary extends StatelessWidget {
     final accentColor = dataIsOld ? colors.onSurfaceVariant : colors.primary;
     // No reading is not a reading of zero: an absent or unread battery must not
     // turn into a 0 km range claim.
-    final bool anySOC = (primarySOC != null && primarySOC! > 0) || (secondarySOC != null && secondarySOC! > 0);
+    final bool anySOC = primarySOC != null || secondarySOC != null;
     final int? totalRange = anySOC ? ((primarySOC ?? 0) * 0.45 + (secondarySOC ?? 0) * 0.45).round() : null;
 
     Widget value(IconData icon, String text) => Row(
@@ -1296,10 +1290,10 @@ class DashboardBatterySummary extends StatelessWidget {
               value(Icons.radar_rounded, totalRange == null ? '—' : '$totalRange km'),
               const SizedBox(width: 16),
               value(
-                primarySOC != null && primarySOC! > 0 ? Icons.battery_5_bar_rounded : Icons.battery_unknown_outlined,
-                primarySOC != null && primarySOC! > 0 ? '$primarySOC%' : '—',
+                primarySOC != null ? Icons.battery_5_bar_rounded : Icons.battery_unknown_outlined,
+                primarySOC != null ? '$primarySOC%' : '—',
               ),
-              if (secondarySOC != null && secondarySOC! > 0) ...[
+              if (secondarySOC != null) ...[
                 const SizedBox(width: 12),
                 value(Icons.battery_5_bar_rounded, '$secondarySOC%'),
               ],

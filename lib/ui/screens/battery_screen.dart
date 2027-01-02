@@ -24,6 +24,7 @@ typedef _BatteryScreenViewData = ({
   int? cbbSOC,
   bool? cbbCharging,
   int? auxSOC,
+  ({bool primary, bool secondary}) installed,
   DateTime? lastPing,
 });
 
@@ -52,13 +53,14 @@ class _BatteryScreenState extends State<BatteryScreen> {
         cbbSOC: service.battery.cbbSOC,
         cbbCharging: service.battery.cbbCharging,
         auxSOC: service.battery.auxSOC,
+        installed: service.batteriesInstalled,
         lastPing: service.identity.lastPing,
       ),
       builder: (context, data, _) {
         final int primarySoc = data.primarySOC ?? 0;
         final int secondarySoc = data.secondarySOC ?? 0;
-        final bool hasPrimaryBattery = primarySoc > 0;
-        final bool hasSecondaryBattery = secondarySoc > 0;
+        final bool hasPrimaryBattery = data.installed.primary;
+        final bool hasSecondaryBattery = data.installed.secondary;
         final int primaryRange = hasPrimaryBattery ? (45 * (primarySoc / 100)).round() : 0;
         final int secondaryRange = hasSecondaryBattery ? (45 * (secondarySoc / 100)).round() : 0;
         final bool dataIsOld = data.lastPing == null || data.lastPing!.difference(DateTime.now()).inMinutes.abs() > 5;

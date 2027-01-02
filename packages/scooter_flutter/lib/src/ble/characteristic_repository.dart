@@ -22,9 +22,10 @@ class CharacteristicRepository {
   late BluetoothCharacteristic? cbbChargingCharacteristic;
   late BluetoothCharacteristic? cbbFullCapacityCharacteristic;
   late BluetoothCharacteristic? primaryStateCharacteristic;
-  late BluetoothCharacteristic? primaryPresentCharacteristic;
+  BluetoothCharacteristic? primaryPresentCharacteristic;
   late BluetoothCharacteristic? primaryCyclesCharacteristic;
   late BluetoothCharacteristic? primarySOCCharacteristic;
+  BluetoothCharacteristic? secondaryPresentCharacteristic;
   late BluetoothCharacteristic? secondaryCyclesCharacteristic;
   late BluetoothCharacteristic? secondarySOCCharacteristic;
   late BluetoothCharacteristic? nrfVersionCharacteristic;
@@ -134,6 +135,10 @@ class CharacteristicRepository {
         'cbb-charging',
         "9a590060-6e67-5d0d-aab9-ad9126b66f91",
         "9a590072-6e67-5d0d-aab9-ad9126b66f91");
+    primaryPresentCharacteristic = _expect(
+        'primary-present',
+        "9a5900e0-6e67-5d0d-aab9-ad9126b66f91",
+        "9a5900e3-6e67-5d0d-aab9-ad9126b66f91");
     primaryCyclesCharacteristic = _expect(
         'primary-cycles',
         "9a5900e0-6e67-5d0d-aab9-ad9126b66f91",
@@ -142,6 +147,10 @@ class CharacteristicRepository {
         'primary-soc',
         "9a5900e0-6e67-5d0d-aab9-ad9126b66f91",
         "9a5900e9-6e67-5d0d-aab9-ad9126b66f91");
+    secondaryPresentCharacteristic = _expect(
+        'secondary-present',
+        "9a5900e0-6e67-5d0d-aab9-ad9126b66f91",
+        "9a5900ef-6e67-5d0d-aab9-ad9126b66f91");
     secondaryCyclesCharacteristic = _expect(
         'secondary-cycles',
         "9a5900e0-6e67-5d0d-aab9-ad9126b66f91",

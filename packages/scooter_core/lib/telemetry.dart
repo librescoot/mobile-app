@@ -35,8 +35,10 @@ const Set<String> alarmTriggerSources = {
 class BatterySnapshot {
   const BatterySnapshot(
       {this.primarySOC,
+      this.primaryPresent,
       this.primaryCycles,
       this.secondarySOC,
+      this.secondaryPresent,
       this.secondaryCycles,
       this.cbbSOC,
       this.cbbVoltage,
@@ -46,8 +48,10 @@ class BatterySnapshot {
       this.auxVoltage,
       this.auxCharging});
   final int? primarySOC;
+  final bool? primaryPresent;
   final int? primaryCycles;
   final int? secondarySOC;
+  final bool? secondaryPresent;
   final int? secondaryCycles;
   final int? cbbSOC;
   final int? cbbVoltage;

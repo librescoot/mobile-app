@@ -569,6 +569,12 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   ScooterPowerState? get powerState => vehicle.powerState;
   bool? get seatClosed => vehicle.seatClosed;
   bool? get handlebarsLocked => vehicle.handlebarsLocked;
+
+  /// Which slots have a battery in them, drained or not.
+  ({bool primary, bool secondary}) get batteriesInstalled => (
+        primary: battery.primaryPresent == true || (battery.primarySOC ?? 0) > 0,
+        secondary: battery.secondaryPresent == true || (battery.secondarySOC ?? 0) > 0,
+      );
   bool? get navigationActive => vehicle.navigationActive;
 
   // Read-only total distance reported by Librescoot, in metres.
