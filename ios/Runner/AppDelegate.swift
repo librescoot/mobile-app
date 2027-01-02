@@ -19,7 +19,7 @@ import workmanager_apple
       GeneratedPluginRegistrant.register(with: registry)
     }
     WorkmanagerPlugin.registerPeriodicTask(
-      withIdentifier: "de.freal.unustasis.widget_refresh",
+      withIdentifier: "org.librescoot.mobile.unu.widget_refresh",
       frequency: NSNumber(value: 20 * 60)  // 20 minutes
     )
     // WorkmanagerDebug.setCurrent(NotificationDebugHandler())
