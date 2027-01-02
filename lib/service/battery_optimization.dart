@@ -8,7 +8,7 @@ import 'package:logging/logging.dart';
 /// running. A widget tap gets that privilege from the launcher; a broadcast
 /// doesn't.
 class BatteryOptimization {
-  static const MethodChannel _channel = MethodChannel('org.librescoot.mobile.unu/battery_optimization');
+  static const MethodChannel _channel = MethodChannel('unustasis/battery_optimization');
 
   static final Logger _log = Logger('BatteryOptimization');
 

@@ -304,7 +304,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final bool showRideMetrics = context.select<ScooterService, bool>(_showsRideMetrics);
     final blinkers = context.select<ScooterService, ({bool left, bool right})>((service) {
       try {
-        return (left: service.blinkerLeft, right: service.blinkerRight);
+        return service.blinkers;
       } on NoSuchMethodError {
         return (left: false, right: false);
       }

@@ -7,19 +7,23 @@ import 'dart:async';
 import 'package:home_widget/home_widget.dart';
 import 'package:logging/logging.dart';
 import 'package:pausable_timer/pausable_timer.dart';
+import 'package:scooter_core/scooter_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_variant.dart';
 import '../background/background_i18n.dart';
 import '../background/tasker_bridge.dart';
 import '../background/widget_handler.dart';
 import '../flutter/blue_plus_mockable.dart';
 import '../scooter_service.dart';
+import '../service/tasker_settings_mirror.dart';
 import '../background/notification_handler.dart';
 
 bool backgroundScanEnabled = true;
 PausableTimer? _rescanTimer;
 AndroidServiceInstance? _androidServiceInstance;
 bool _widgetActionInProgress = false;
+bool _taskerDrainInProgress = false;
 Timer? _foregroundDemoteTimer;
 const Duration _foregroundTimeout = Duration(minutes: 15);
 
@@ -49,6 +53,7 @@ Future<void> setupBackgroundService() async {
   log.info("Background scan: $backgroundScanEnabled");
 
   if (Platform.isAndroid) {
+    await mirrorTaskerBackgroundScan(backgroundScanEnabled);
     await setupNotifications();
   }
 
@@ -150,34 +155,116 @@ Future<void> _checkPendingWidgetAction() async {
     final prefs = await SharedPreferences.getInstance();
     final pending = await _nextPendingAction(prefs);
     if (pending != null) {
-      Logger("bgservice").info("Found lost pending action: ${pending.actionName}");
-      await executeWidgetAction(pending.actionName, requestId: pending.requestId);
+      Logger("bgservice").info("Found lost pending action: $pending");
+      await executeWidgetAction(pending);
     }
+    await drainTaskerActions();
   } catch (e) {
     Logger("bgservice").warning("Error checking pending action", e);
   }
 }
 
-Future<({String actionName, String? requestId})?> _nextPendingAction(SharedPreferences prefs) async {
+/// The widget or notification action still waiting to run, if it is recent.
+Future<String?> _nextPendingAction(SharedPreferences prefs) async {
   await prefs.reload();
-  if (prefs.getBool("pendingWidgetAction") == true && pendingWidgetActionFresh(prefs)) {
-    final actionName = prefs.getString("pendingWidgetActionName");
-    if (actionName != null) return (actionName: actionName, requestId: null);
-  }
-  final taskerActions = await pendingTaskerActions(prefs);
-  if (taskerActions.isEmpty) return null;
-  return (actionName: taskerActions.first.action, requestId: taskerActions.first.requestId);
+  if (prefs.getBool("pendingWidgetAction") != true || !pendingWidgetActionFresh(prefs)) return null;
+  return prefs.getString("pendingWidgetActionName");
 }
 
-bool _matchesPendingAction(SharedPreferences prefs, String actionName, String? requestId) => requestId == null
-    ? prefs.getBool("pendingWidgetAction") == true &&
-        prefs.getString("pendingWidgetActionName") == actionName &&
-        pendingWidgetActionFresh(prefs)
-    : freshTaskerAction(prefs.getString(pendingTaskerActionKey(requestId))) == actionName;
+/// Runs the queued Tasker requests one after another and answers each.
+Future<void> drainTaskerActions() async {
+  if (_taskerDrainInProgress) return;
+  _taskerDrainInProgress = true;
+  try {
+    final entries = await takePendingActions();
+    for (final entry in entries) {
+      if (_widgetActionInProgress) {
+        await reportActionResult(entry.requestId, taskerResultBusy);
+      } else {
+        await _executeTaskerAction(entry);
+      }
+    }
+  } finally {
+    _taskerDrainInProgress = false;
+    if (await hasPendingActions()) unawaited(drainTaskerActions());
+  }
+}
+
+Future<String> _confirmTaskerAction(Object? connection, bool Function() satisfied) async {
+  final result = Completer<String>();
+  void check() {
+    if (result.isCompleted) return;
+    if (connection == null || !identical(scooterService.connectionToken, connection) || !scooterService.connected) {
+      result.complete(taskerResultNotConnected);
+    } else if (satisfied()) {
+      result.complete(taskerResultOk);
+    }
+  }
+
+  scooterService.addListener(check);
+  final timeout = Timer(const Duration(seconds: 15), () {
+    if (!result.isCompleted) result.complete(taskerResultNotConfirmed);
+  });
+  try {
+    check();
+    return await result.future;
+  } finally {
+    timeout.cancel();
+    scooterService.removeListener(check);
+  }
+}
+
+Future<void> _executeTaskerAction(PendingAction entry) async {
+  final requestId = entry.requestId;
+  if (_widgetActionInProgress) {
+    await reportActionResult(requestId, taskerResultBusy);
+    return;
+  }
+  _widgetActionInProgress = true;
+  var outcome = taskerResultNotConnected;
+  try {
+    promoteToForeground();
+    await scooterService.runtimeReady;
+    if ((await scooterService.getSavedScooterIds()).isEmpty) {
+      outcome = taskerResultNoScooterSaved;
+      return;
+    }
+    if (!scooterService.connected) await setWidgetScanning(true);
+    final dispatch = await scooterService.prepareTaskerAction(entry.action);
+    if (dispatch == null || !dispatch.isReady()) return;
+    await setWidgetScanning(false);
+    if (entry.action == 'lock' || entry.action == 'unlock') await setWidgetUnlocking(true);
+    if (entry.isStale) {
+      outcome = taskerResultTimeout;
+      return;
+    }
+    if (entry.action == 'lock') scooterService.warnIfLockingWithOpenSeatbox();
+    if (!dispatch.isReady()) return;
+    final connection = scooterService.connectionToken;
+    if (!await dispatch()) return;
+    outcome = await _confirmTaskerAction(connection, () => switch (entry.action) {
+          'lock' => scooterService.state?.isOn == false,
+          'unlock' => scooterService.state?.isOn == true,
+          'openseat' => scooterService.vehicle.seatClosed == false,
+          _ => false,
+        });
+  } catch (e, stack) {
+    Logger('bgservice').warning('Tasker action failed', e, stack);
+    outcome = taskerResultForError(e);
+  } finally {
+    try {
+      await reportActionResult(requestId, outcome);
+    } finally {
+      await setWidgetScanning(false);
+      await setWidgetUnlocking(false);
+      _widgetActionInProgress = false;
+    }
+  }
+}
 
 /// Connects to the scooter if needed, then performs the given action.
 /// Handles foreground promotion, scanning UI, and post-action cleanup.
-Future<void> executeWidgetAction(String actionName, {String? requestId}) async {
+Future<void> executeWidgetAction(String actionName) async {
   if (_widgetActionInProgress) return;
   _widgetActionInProgress = true;
 
@@ -189,24 +276,18 @@ Future<void> executeWidgetAction(String actionName, {String? requestId}) async {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.reload();
-    bool matchesRequest() => _matchesPendingAction(prefs, actionName, requestId);
+    bool matchesRequest() =>
+        prefs.getBool("pendingWidgetAction") == true &&
+        prefs.getString("pendingWidgetActionName") == actionName &&
+        pendingWidgetActionFresh(prefs);
     // All producers persist first. A delayed invoke after a successful action
     // must not replay an already consumed slot (or an unrelated action name).
     if (!matchesRequest()) return;
-    final taskerEntry = requestId == null ? null : prefs.getString(pendingTaskerActionKey(requestId));
 
     if (scooterService.connectionsPaused) {
       await scooterService.setConnectionsPaused(false, publish: false);
     }
     if (!scooterService.connected) await setWidgetScanning(true);
-
-    // Tasker only. Nothing could ever satisfy this, so answer it now: preparing
-    // would retain the request for a target that can never appear and leave
-    // Tasker to sit out its whole timeout.
-    if (requestId != null && await _noSavedScooters()) {
-      await dropAndReport(requestId, taskerResultNoScooterSaved);
-      return;
-    }
 
     // The disconnected widget's Scan button is a reconnect request, not an
     // implicit unlock command. Connect and consume it without issuing any
@@ -226,12 +307,8 @@ Future<void> executeWidgetAction(String actionName, {String? requestId}) async {
       if (_androidServiceInstance != null) updateNotification();
       await prefs.reload();
       if (matchesRequest()) {
-        if (requestId == null) {
-          await prefs.setBool("pendingWidgetAction", false);
-          await prefs.remove("pendingWidgetActionName");
-        } else {
-          await prefs.remove(pendingTaskerActionKey(requestId));
-        }
+        await prefs.setBool("pendingWidgetAction", false);
+        await prefs.remove("pendingWidgetActionName");
       }
       return;
     }
@@ -251,30 +328,22 @@ Future<void> executeWidgetAction(String actionName, {String? requestId}) async {
     // reload disk, not infer durability from that optimistic cache.
     var mayHaveIssued = false;
     try {
-      if (requestId == null) {
-        if (!await prefs.setBool("pendingWidgetAction", false)) {
-          throw StateError("Pending action claim was not persisted");
-        }
-        if (!dispatch.isReady()) return;
-        await prefs.reload();
-        if (!dispatch.isReady() ||
-            prefs.getBool("pendingWidgetAction") == true ||
-            prefs.getString("pendingWidgetActionName") != actionName) {
-          return;
-        }
-        if (!await prefs.remove("pendingWidgetActionName")) {
-          throw StateError("Pending action name removal was not persisted");
-        }
-        await prefs.reload();
-        if (prefs.getBool("pendingWidgetAction") == true || prefs.getString("pendingWidgetActionName") != null) {
-          return; // A newer widget request arrived during the issued removal.
-        }
-      } else {
-        if (!await prefs.remove(pendingTaskerActionKey(requestId))) {
-          throw StateError("Tasker action claim was not persisted");
-        }
-        await prefs.reload();
-        if (!dispatch.isReady() || prefs.containsKey(pendingTaskerActionKey(requestId))) return;
+      if (!await prefs.setBool("pendingWidgetAction", false)) {
+        throw StateError("Pending action claim was not persisted");
+      }
+      if (!dispatch.isReady()) return;
+      await prefs.reload();
+      if (!dispatch.isReady() ||
+          prefs.getBool("pendingWidgetAction") == true ||
+          prefs.getString("pendingWidgetActionName") != actionName) {
+        return;
+      }
+      if (!await prefs.remove("pendingWidgetActionName")) {
+        throw StateError("Pending action name removal was not persisted");
+      }
+      await prefs.reload();
+      if (prefs.getBool("pendingWidgetAction") == true || prefs.getString("pendingWidgetActionName") != null) {
+        return; // A newer request arrived during the issued removal.
       }
       if (!dispatch.isReady()) return;
       if (actionName == "lock") scooterService.warnIfLockingWithOpenSeatbox();
@@ -283,22 +352,12 @@ Future<void> executeWidgetAction(String actionName, {String? requestId}) async {
       // An unclassified dispatch exception is conservatively ambiguous. The
       // shared action boundary returns false only before any native write call.
       mayHaveIssued = true;
-      final issued = await dispatch();
-      if (issued) {
-        if (requestId != null) await publishActionResult(requestId, taskerResultOk);
-      } else {
-        // A definite non-write: the request is restored below and a later pass
-        // runs it, so there is no outcome to report yet.
-        mayHaveIssued = false;
-      }
+      if (!await dispatch()) mayHaveIssued = false;
     } finally {
-      if (!mayHaveIssued) {
-        await _restoreUnissuedWidgetAction(prefs, actionName, requestId: requestId, taskerEntry: taskerEntry);
-      }
+      if (!mayHaveIssued) await _restoreUnissuedWidgetAction(prefs, actionName);
     }
   } catch (e, stack) {
     log.severe("Action '$actionName' failed", e, stack);
-    if (requestId != null) await dropAndReport(requestId, taskerResultForError(e));
   } finally {
     try {
       await setWidgetScanning(false);
@@ -327,32 +386,12 @@ Future<void> executeWidgetAction(String actionName, {String? requestId}) async {
   }
 }
 
-/// Whether there is no scooter that could satisfy an action. Tasker only: widget
-/// taps reach this before the saved-scooter store has loaded.
-Future<bool> _noSavedScooters() async {
-  await scooterService.runtimeReady;
-  return (await scooterService.getSavedScooterIds()).isEmpty;
-}
-
-/// One best-effort recovery pass, never an automatic actuation retry. Tasker
-/// requests restore their own atomic entry; the widget compatibility slot still
-/// has two keys and cannot safely distinguish concurrent same-name requests.
-Future<void> _restoreUnissuedWidgetAction(
-  SharedPreferences prefs,
-  String actionName, {
-  String? requestId,
-  String? taskerEntry,
-}) async {
+/// One best-effort recovery pass, never an automatic actuation retry. These two
+/// keys are not a transaction: a concurrent same-name request is indistinguishable
+/// and already-issued preference operations cannot be rolled back.
+Future<void> _restoreUnissuedWidgetAction(SharedPreferences prefs, String actionName) async {
   try {
     await prefs.reload();
-    if (requestId != null) {
-      final key = pendingTaskerActionKey(requestId);
-      // The original entry keeps its issue time and therefore its expiry.
-      if (!prefs.containsKey(key) && !await prefs.setString(key, taskerEntry!)) {
-        throw StateError("Unissued Tasker action was not restored");
-      }
-      return;
-    }
     if (prefs.getBool("pendingWidgetAction") == true) return;
     final name = prefs.getString("pendingWidgetActionName");
     if (name != null && name != actionName) return;
@@ -440,7 +479,7 @@ void onStart(ServiceInstance service) async {
   // Check if we were started by a widget action.
   final prefs = await SharedPreferences.getInstance();
   final pendingAction = await _nextPendingAction(prefs);
-  final pendingWidgetAction = pendingAction != null;
+  final pendingWork = pendingAction != null || await hasPendingActions();
 
   if (service is AndroidServiceInstance) {
     _androidServiceInstance = service;
@@ -448,9 +487,9 @@ void onStart(ServiceInstance service) async {
     // configured service auto-started with the app. Attaching a second Flutter
     // engine to FlutterBluePlus disconnects the foreground engine's GATT
     // client. A disabled, actionless service has no Bluetooth work to own.
-    if (!backgroundScanEnabled && !pendingWidgetAction) {
+    if (!backgroundScanEnabled && !pendingWork) {
       Logger("bgservice").info("No background work requested, stopping service before Bluetooth initialization");
-      await HomeWidget.setAppGroupId("group.org.librescoot.mobile.unu");
+      await HomeWidget.setAppGroupId(AppVariant.current.appGroup);
       await setWidgetScanning(false);
       dismissNotification();
       service.stopSelf();
@@ -466,9 +505,9 @@ void onStart(ServiceInstance service) async {
   // Seed widget caches and clear stale spinner BEFORE any code path
   // that might stop the service (e.g. _disableScanning → stopSelf).
   Logger("bgservice").info("Seeding widget with initial data");
-  await HomeWidget.setAppGroupId("group.org.librescoot.mobile.unu");
+  await HomeWidget.setAppGroupId(AppVariant.current.appGroup);
   await seedCachesFromWidget();
-  if (!pendingWidgetAction) {
+  if (!pendingWork) {
     await setWidgetScanning(false);
   }
   Logger("bgservice").info("Widget seeded with initial data. ScooterName: ${scooterService.scooterName}");
@@ -477,8 +516,8 @@ void onStart(ServiceInstance service) async {
     if (backgroundScanEnabled) {
       Logger("bgservice").info("Running first connection cycle");
       _enableScanning();
-    } else if (pendingWidgetAction) {
-      // _executeAction will promote to foreground itself
+    } else if (pendingWork) {
+      // Explicit actions promote the service when they run.
     } else {
       Logger("bgservice").info("Background scanning disabled, stopping service");
       _disableScanning();
@@ -488,7 +527,7 @@ void onStart(ServiceInstance service) async {
   Logger("bgservice").info("Seeding widget with initial data");
   // Seed the widget with scooterService data once it's had time to load caches.
   // Skip if we were restarted by a widget action — the widget already has valid data.
-  if (!pendingWidgetAction) {
+  if (!pendingWork) {
     Future.delayed(const Duration(seconds: 5), () {
       passToWidget(
           connected: scooterService.connected,
@@ -575,11 +614,11 @@ void onStart(ServiceInstance service) async {
     }
   });
 
-  String? requestId(dynamic data) => data?["requestId"] as String?;
-  service.on("connect").listen((data) async => executeWidgetAction("connect", requestId: requestId(data)));
-  service.on("lock").listen((data) async => executeWidgetAction("lock", requestId: requestId(data)));
-  service.on("unlock").listen((data) async => executeWidgetAction("unlock", requestId: requestId(data)));
-  service.on("openseat").listen((data) async => executeWidgetAction("openseat", requestId: requestId(data)));
+  service.on("connect").listen((data) async => executeWidgetAction("connect"));
+  service.on("lock").listen((data) async => executeWidgetAction("lock"));
+  service.on("unlock").listen((data) async => executeWidgetAction("unlock"));
+  service.on("openseat").listen((data) async => executeWidgetAction("openseat"));
+  service.on('tasker').listen((data) async => drainTaskerActions());
 
   service.on("test").listen((data) async {
     Logger("bgservice").info("Test command received by background service! Data: $data");
@@ -609,9 +648,10 @@ void onStart(ServiceInstance service) async {
   // If the service was started by a widget action, execute it now that
   // everything is initialized and all listeners are registered.
   // Wait for scooterService to load cached data (saved scooter IDs, etc.)
-  if (pendingAction != null) {
-    await Future.delayed(const Duration(seconds: 3));
-    executeWidgetAction(pendingAction.actionName, requestId: pendingAction.requestId);
+  if (pendingWork) {
+    await scooterService.runtimeReady;
+    if (pendingAction != null) await executeWidgetAction(pendingAction);
+    unawaited(drainTaskerActions());
   }
 
   _rescanTimer = PausableTimer.periodic(const Duration(seconds: 35), () async {

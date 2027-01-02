@@ -7,6 +7,8 @@ import 'package:latlong2/latlong.dart';
 import 'package:scooter_core/scooter_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_variant.dart';
+import 'cloud_scooter.dart';
 import 'nav_destination.dart';
 import 'scooter_colors.dart';
 
@@ -60,6 +62,13 @@ TripCounterSnapshot? _tripCounterFromJson(Object? value) {
     return null;
   }
 }
+
+/// White is replaced in the app that has no white scooter.
+int _offeredColor(int? color) => AppVariant.current.offersWhite
+    ? color ?? 1
+    : color == null || color == 1
+        ? 3
+        : color;
 
 class SavedScooter implements SavedScooterRecord {
   String _name;
@@ -130,7 +139,7 @@ class SavedScooter implements SavedScooterRecord {
     List<NavDestination>? cachedDestinations,
   })  : _name = name ?? "Scooter Pro",
         _id = id,
-        _color = color == null || color == 1 ? 3 : color,
+        _color = _offeredColor(color),
         _customColor = _normalizeCustomColor(customColor),
         _customColorMatte = customColorMatte ?? true,
         _lastPing = lastPing ?? DateTime.now(),
@@ -161,6 +170,29 @@ class SavedScooter implements SavedScooterRecord {
         _tripCounterUpdatedAt = tripCounterUpdatedAt,
         _cachedDestinations = cachedDestinations;
 
+  static const _cloudOnlyPrefix = 'sunshine:';
+
+  /// The id of a scooter that is controlled through Sunshine without Bluetooth.
+  static String cloudOnlyId(int cloudId) => '$_cloudOnlyPrefix$cloudId';
+  static bool isCloudOnly(String id) => id.startsWith(_cloudOnlyPrefix);
+
+  /// [scooter] to be controlled without Bluetooth.
+  SavedScooter.fromCloud(CloudScooter scooter)
+      : this(
+          id: cloudOnlyId(scooter.id),
+          name: scooter.name.isEmpty ? null : scooter.name,
+          color: scooter.look?.color,
+          customColor: scooter.look?.paint?.hex,
+          customColorMatte: scooter.look?.paint?.glossy != true,
+          lastPing: scooter.reportedAt?.toLocal(),
+          lastPrimarySOC: scooter.primarySOC,
+          lastSecondarySOC: scooter.secondarySOC,
+          lastCbbSOC: scooter.cbbSOC,
+          lastAuxSOC: scooter.auxSOC,
+          lastLocation: scooter.location,
+          handlebarsLocked: scooter.handlebarsLocked,
+        );
+
   @override
   set name(String name) {
     _name = name;
@@ -169,7 +201,7 @@ class SavedScooter implements SavedScooterRecord {
 
   @override
   set color(int color) {
-    _color = color == 1 ? 3 : color;
+    _color = _offeredColor(color);
     _customColor = null;
     updateSharedPreferences();
   }
@@ -324,6 +356,7 @@ class SavedScooter implements SavedScooterRecord {
   @override
   String get name => _name;
   String get id => _id;
+  bool get cloudOnly => isCloudOnly(_id);
   @override
   int get color => _color;
   String? get customColor => _customColor;

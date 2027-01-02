@@ -14,6 +14,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
+import '../app_variant.dart';
 import '../background/background_i18n.dart';
 import '../background/tasker_bridge.dart';
 import '../background/translate_static.dart';
@@ -62,12 +63,12 @@ Future<void> seedCachesFromWidget() async {
 }
 
 void setupWidget() {
-  HomeWidget.setAppGroupId('group.org.librescoot.mobile.unu');
+  HomeWidget.setAppGroupId(AppVariant.current.appGroup);
   HomeWidget.registerInteractivityCallback(backgroundCallback);
   setupWidgetTasks();
 }
 
-String widgetTaskID = "org.librescoot.mobile.unu.widget_refresh";
+final String widgetTaskID = "${AppVariant.current.androidPackage}.widget_refresh";
 
 /// A widget or notification tap expires shortly after it was made, so a request
 /// that failed out of range cannot actuate on a later reconnect.
@@ -110,7 +111,7 @@ Future<void> setupWidgetTasks() async {
 Future<void> updateWidgetPing() async {
   setWidgetScanning(false);
   setWidgetUnlocking(false);
-  HomeWidget.setAppGroupId('group.org.librescoot.mobile.unu');
+  HomeWidget.setAppGroupId(AppVariant.current.appGroup);
   if (_lastPing != null) {
     // just use the cached ping
     _lastPingDifference = _lastPing?.calculateTimeDifferenceInShort();
@@ -132,10 +133,7 @@ Future<void> updateWidgetPing() async {
     "iOSlastPingText",
     _iOSlastPingText,
   );
-  await _refreshWidgets(
-    qualifiedAndroidName: 'org.librescoot.mobile.unu.HomeWidgetReceiver',
-    iOSName: "ScooterWidget",
-  );
+  await _refreshWidgets();
   return;
 }
 
@@ -164,7 +162,7 @@ void passToWidget({
 
   // Set app group ID first on iOS (required before any saveWidgetData calls)
   if (Platform.isIOS) {
-    await HomeWidget.setAppGroupId('group.org.librescoot.mobile.unu');
+    await HomeWidget.setAppGroupId(AppVariant.current.appGroup);
   }
 
   bool updateiOS = primarySOC != _primarySOC ||
@@ -244,11 +242,9 @@ void passToWidget({
   // finally, update if necessary
   if (Platform.isAndroid && updateAndroid) {
     // once everything is set, rebuild the widget
-    await _refreshWidgets(
-      qualifiedAndroidName: 'org.librescoot.mobile.unu.HomeWidgetReceiver',
-    );
+    await _refreshWidgets();
   } else if (Platform.isIOS && updateiOS) {
-    await HomeWidget.setAppGroupId('group.org.librescoot.mobile.unu');
+    await HomeWidget.setAppGroupId(AppVariant.current.appGroup);
     await HomeWidget.updateWidget(
       iOSName: "ScooterWidget",
     );
@@ -267,10 +263,7 @@ String? getStateNameForWidget(ScooterState? state) {
 
 Future<void> setWidgetUnlocking(bool unlocking) async {
   await HomeWidget.saveWidgetData<bool>("scanning", unlocking);
-  await _refreshWidgets(
-    qualifiedAndroidName: 'org.librescoot.mobile.unu.HomeWidgetReceiver',
-    iOSName: "ScooterWidget",
-  );
+  await _refreshWidgets();
 }
 
 Future<void> setWidgetScanning(bool scanning) async {
@@ -286,10 +279,30 @@ Future<void> setWidgetScanning(bool scanning) async {
   // The next passToWidget() call from the scooterService listener
   // will write the correct state. This avoids a brief flash of
   // "Disconnected" between the scan ending and the real state arriving.
-  await _refreshWidgets(
-    qualifiedAndroidName: 'org.librescoot.mobile.unu.HomeWidgetReceiver',
-    iOSName: "ScooterWidget",
-  );
+  await _refreshWidgets();
+}
+
+Future<void> _queueTaskerRequest(String requestId, String? action) async {
+  if (!RegExp(r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$').hasMatch(requestId)) return;
+  if (action != 'lock' && action != 'unlock' && action != 'openseat') {
+    await publishActionResult(requestId, taskerResultUnsupportedAction);
+    return;
+  }
+  final queued = PendingAction(action!, requestId: requestId);
+  try {
+    await queuePendingAction(queued);
+    final service = FlutterBackgroundService();
+    if (await service.isRunning()) {
+      service.invoke('tasker');
+    } else if (!await service.startService()) {
+      throw StateError('Background service could not start');
+    }
+  } catch (e) {
+    // Nothing will run it now, and a later service start must not replay it.
+    await dropPendingAction(queued);
+    final blocked = e.toString().contains("startForegroundService() not allowed");
+    await publishActionResult(requestId, blocked ? taskerResultServiceBlocked : taskerResultForError(e));
+  }
 }
 
 @pragma("vm:entry-point")
@@ -297,13 +310,10 @@ FutureOr<void> backgroundCallback(Uri? data) async {
   WidgetsFlutterBinding.ensureInitialized();
   DartPluginRegistrant.ensureInitialized();
   await BackgroundI18n.instance.init();
-  await HomeWidget.setAppGroupId('group.org.librescoot.mobile.unu');
+  await HomeWidget.setAppGroupId(AppVariant.current.appGroup);
 
   // Determine the action to perform
   String? action;
-  // Set only for the Tasker plugin, which is blocking on the result. Widget taps
-  // leave it null and nothing is reported back.
-  final String? requestId = data?.queryParameters["requestId"];
   // Read from SharedPreferences since this callback runs in a separate isolate
   // where the module-level backgroundScanEnabled variable is not shared.
   final bgScanEnabled = await SharedPreferencesAsync().getBool("backgroundScan") ?? false;
@@ -321,9 +331,10 @@ FutureOr<void> backgroundCallback(Uri? data) async {
       print("Unknown command: ${data?.host}");
   }
 
-  if (action == null && requestId != null) {
-    // Nothing will run, so answer now rather than let Tasker sit out its timeout.
-    await publishActionResult(requestId, taskerResultUnsupportedAction);
+  // Set only for the Tasker plugin, which is blocking on the result.
+  final requestId = data?.queryParameters['requestId'];
+  if (requestId != null) {
+    await _queueTaskerRequest(requestId, action);
     return;
   }
 
@@ -339,16 +350,8 @@ FutureOr<void> backgroundCallback(Uri? data) async {
     // invoke() may silently fail; SharedPreferences ensures the action
     // is not lost.
     if (action != null) {
-      if (requestId != null) {
-        if (!await persistTaskerAction(requestId, action)) {
-          throw StateError("Tasker action was not persisted");
-        }
-      } else {
-        final prefs = await SharedPreferences.getInstance();
-        // Widget actions retain their compatibility slot; Tasker requests use
-        // independent single-key entries and cannot replace this payload.
-        await persistPendingWidgetAction(prefs, action);
-      }
+      final prefs = await SharedPreferences.getInstance();
+      await persistPendingWidgetAction(prefs, action);
     }
 
     final running = await FlutterBackgroundService().isRunning();
@@ -360,24 +363,13 @@ FutureOr<void> backgroundCallback(Uri? data) async {
       // Fast path: invoke directly.  _executeAction() will clear the
       // persisted pending action so it won't run twice.
       if (action != null) {
-        FlutterBackgroundService().invoke(action, requestId == null ? null : {"requestId": requestId});
+        FlutterBackgroundService().invoke(action);
       }
     }
   } catch (e) {
     print("Error starting background service: $e");
-    // Nothing is going to run this one, so dropping it beats leaving the slot
-    // armed: the next service start, hours later with the phone nowhere near
-    // the scooter, would replay it long after Tasker stopped waiting. A widget
-    // tap is left alone, since anything else there may still be picked up.
-    if (requestId != null) {
-      final blocked = e.toString().contains("startForegroundService() not allowed");
-      await dropAndReport(requestId, blocked ? taskerResultServiceBlocked : taskerResultForError(e));
-    }
   }
-  await _refreshWidgets(
-    qualifiedAndroidName: 'org.librescoot.mobile.unu.HomeWidgetReceiver',
-    iOSName: "ScooterWidget",
-  );
+  await _refreshWidgets();
 }
 
 @pragma('vm:entry-point')
@@ -412,9 +404,10 @@ extension DateTimeExtension on DateTime {
   }
 }
 
-Future<void> _refreshWidgets({required String qualifiedAndroidName, String? iOSName}) async {
-  await HomeWidget.updateWidget(qualifiedAndroidName: qualifiedAndroidName, iOSName: iOSName);
+Future<void> _refreshWidgets() async {
+  final package = AppVariant.current.androidPackage;
+  await HomeWidget.updateWidget(qualifiedAndroidName: '$package.HomeWidgetReceiver', iOSName: "ScooterWidget");
   if (Platform.isAndroid) {
-    await HomeWidget.updateWidget(qualifiedAndroidName: 'org.librescoot.mobile.unu.RangeWidgetReceiver');
+    await HomeWidget.updateWidget(qualifiedAndroidName: '$package.RangeWidgetReceiver');
   }
 }

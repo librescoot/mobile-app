@@ -51,6 +51,9 @@ dependencies:
       url: https://github.com/ilteoood/flutter_i18n
       ref: ff529c36f0909b300fa49edef94eeb34759a9c99
   flutter_map: ^8.0.0
+  # Sign-in for control through Sunshine, and where its tokens are kept.
+  flutter_web_auth_2: ^6.1.0
+  flutter_secure_storage: ^10.3.4
   geolocator: ^13.0.2
   latlong2: ^0.9.1
   flutter_nfc_kit: ^3.6.2

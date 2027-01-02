@@ -29,7 +29,7 @@ void main() {
     }
     final facade = File('lib/scooter_service.dart').readAsStringSync();
     expect(facade, isNot(contains('late CharacteristicRepository characteristicRepository')));
-    expect(facade, contains('@visibleForTesting\n  BluetoothDevice? get myScooter'));
+    expect(facade, contains('BluetoothDevice? get myScooter => _session.device;'));
   });
   test('Provider metadata effects cannot own asynchronous store workflows', () {
     final facade = File('lib/scooter_service.dart').readAsStringSync();
@@ -46,10 +46,11 @@ void main() {
       expect(source, contains('runtime.${operation}SavedScooter('));
     }
     // The only direct store operations left are compatibility map/ID views,
-    // ping's concrete model effect and demo persistence; none select/publish
+    // ping's concrete model effect, demo persistence and what concerns scooters
+    // without Bluetooth, which the runtime knows nothing of; none select/publish
     // a saved-metadata workflow after an await.
     expect(RegExp(r'\bstore\s*\.\s*(\w+)').allMatches(source).map((match) => match[1]).toSet(),
-        {'scooters', 'updatePing', 'save', 'getIds'});
+        {'scooters', 'updatePing', 'getIds', 'preferredId', 'save'});
   });
   test('Provider composes shared runtime rather than wire polling or cache loops', () {
     final source = File('lib/scooter_service.dart').readAsStringSync();

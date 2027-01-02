@@ -6,8 +6,10 @@ import 'package:http/http.dart' show Response;
 import 'package:logging/logging.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../service/photon_service.dart';
-import '../domain/saved_scooter.dart';
+import 'app_variant.dart';
+import 'domain/saved_scooter.dart';
+import 'service/online_places.dart';
+import 'service/photon_service.dart';
 import 'service/secure_http.dart';
 
 class GeoHelper {
@@ -120,10 +122,9 @@ class GeoHelper {
       return null;
     }
 
-    // Only send coordinates after the user opts in to online place names.
     SharedPreferencesAsync prefs = SharedPreferencesAsync();
-    if (await prefs.getBool("osmConsent") != true) {
-      log.info("User has not enabled online place names");
+    if (!await onlinePlacesAllowed(prefs)) {
+      log.info("Online place names are not enabled");
       return null;
     }
 
@@ -132,7 +133,7 @@ class GeoHelper {
         Uri.parse(
             'https://nominatim.openstreetmap.org/reverse?lat=${position.latitude}&lon=${position.longitude}&format=json'),
         headers: {
-          'User-Agent': 'LibrescootApp (+https://librescoot.org)',
+          'User-Agent': AppVariant.current.userAgent,
         });
     if (response.statusCode != 200 || response.body.isEmpty) {
       log.info("Failed to fetch address from Nominatim: ${response.statusCode}");
@@ -213,7 +214,7 @@ class GeoHelper {
       return cachedName;
     }
 
-    if (await prefs.getBool("osmConsent") != true) {
+    if (!await onlinePlacesAllowed(prefs)) {
       return "${location.latitude}, ${location.longitude}";
     }
 

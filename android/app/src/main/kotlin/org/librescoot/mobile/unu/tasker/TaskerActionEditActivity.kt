@@ -1,6 +1,7 @@
 package org.librescoot.mobile.unu.tasker
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
@@ -75,7 +76,10 @@ class TaskerActionEditActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun backgroundScanEnabled(): Boolean = TaskerSettings.backgroundScanEnabled(this)
+    /** Flutter mirrors its DataStore scan setting into the native preferences file. */
+    private fun backgroundScanEnabled(): Boolean =
+        getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            .getBoolean("flutter.taskerBackgroundScan", false)
 
     private fun previousAction(): TaskerAction? = TaskerAction.fromKey(
         intent.getBundleExtra(TaskerPluginProtocol.EXTRA_BUNDLE)

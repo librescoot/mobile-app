@@ -1,3 +1,4 @@
+import 'app_variant.dart';
 import 'package:scooter_flutter/scooter_runtime.dart';
 import 'package:scooter_core/companion.dart';
 import 'package:wearable_bridge/wearable_bridge.dart';
@@ -26,6 +27,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../background/widget_handler.dart';
+import '../domain/cloud_scooter.dart';
 import '../domain/statistics_helper.dart';
 import 'package:scooter_core/scooter_battery.dart';
 import '../domain/scooter_candidate.dart';
@@ -34,6 +36,7 @@ import '../domain/saved_scooter.dart';
 import '../domain/scooter_colors.dart';
 import '../flutter/blue_plus_mockable.dart';
 import '../infrastructure/characteristic_repository.dart';
+import '../service/cloud_control.dart';
 import '../service/location_polling.dart' as location;
 import '../state/scooter_identity.dart';
 import '../service/scooter_storage.dart';
@@ -42,6 +45,7 @@ import '../service/demo_scooter_actions.dart';
 import '../service/demo_navigation_runtime.dart';
 import '../service/ble_scanner.dart';
 import '../service/user_settings.dart';
+import '../service/activity_recorder.dart';
 
 export 'package:scooter_flutter/scooter_actions.dart'
     show ActionPollingTimer, keylessCooldownSeconds, handlebarCheckSeconds, wakeAndUnlockTimeout;
@@ -50,8 +54,20 @@ typedef WidgetActionDispatch = ExplicitActionDispatch;
 
 const connectionPausedPreferenceKey = 'connectionPaused';
 
+/// The selected scooter as the app shows it, see [ScooterService.shown].
+typedef ShownScooter = ({
+  bool reachable,
+  ScooterState? state,
+  ScooterVehicleState? vehicleState,
+  ScooterPowerState? powerState,
+  bool? seatClosed,
+  bool? handlebarsLocked,
+  ({bool left, bool right}) blinkers,
+});
+
 class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   final log = Logger('ScooterService');
+  final _variant = AppVariant.current;
   WearableBridge? _companion;
   bool _companionBusy = false;
 
@@ -85,13 +101,11 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   bool get demoMode => _demoScooters != null;
   String? get mostRecentSavedScooterId => store.getMostRecent()?.id;
 
-  // Legacy test/demo view only; production consumers use currentScooterId.
-  // The shared session owns the actual link.
-  @visibleForTesting
+  // The shared session owns the link; this is a view of it for tests and demo.
   BluetoothDevice? get myScooter => _session.device;
-  @visibleForTesting
   set myScooter(BluetoothDevice? value) => _session.device = value;
   String? get currentScooterId => _session.device?.remoteId.toString();
+  Object? get connectionToken => _session.currentConnection?.isCurrent == true ? _session.currentConnection : null;
   String? get selectedScooterId => _session.manualTargetId ?? currentScooterId ?? mostRecentSavedScooterId;
   void disconnectAndClearDevice() => _session.disconnectAndClearDevice();
   bool get alarmAvailable => demoMode || _telemetry.alarmAvailable;
@@ -121,11 +135,6 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   final _actionWarnings = StreamController<HandlebarWarning>.broadcast(sync: true);
   Stream<HandlebarWarning> get actionWarnings => _actionWarnings.stream;
   bool get autoUnlockCoolingDown => actions.coolingDown;
-  bool _blinkerLeft = false;
-  bool _blinkerRight = false;
-  int _blinkerCommandGeneration = 0;
-  bool get blinkerLeft => _blinkerLeft;
-  bool get blinkerRight => _blinkerRight;
 
   /// In-range scooters with auto-unlock enabled, the connected one included.
   /// Refreshed from a throttled scan on the keyless poll cycle; null until a
@@ -188,7 +197,8 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
     bool initializeRuntime = true,
     bool allowAutomaticActions = true,
     bool connectionsPaused = false,
-  })  : store = storage ?? ScooterStorage(),
+    Duration Function()? manualTargetElapsed,
+  })  : store = storage ?? ScooterStorage(bluetoothOnly: isInBackgroundService),
         _deviceFromId = deviceFromId ?? BluetoothDevice.fromId,
         _readLocation = pollLocation ?? location.pollLocation,
         _runtimeInitialized = initializeRuntime,
@@ -205,9 +215,7 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
       onChanged: notifyListeners,
       findEligibleScooter: () => findEligibleScooter(),
       isScanning: () => scanning,
-      onStart: () {
-        Future.delayed(const Duration(milliseconds: 1500), FlutterNativeSplash.remove);
-      },
+      onStart: _removeSplashScreen,
     );
     updateController = UpdateController(
         session: _session,
@@ -226,10 +234,10 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
         session: _session,
         telemetry: _telemetry,
         settings: () => ActionSettings(
-            openSeatOnUnlock: settingsTargetScooter?.openSeatOnUnlock ?? false,
-            hazardLocking: settingsTargetScooter?.hazardLocking ?? false,
+            openSeatOnUnlock: openSeatOnUnlock,
+            hazardLocking: hazardLocking,
             warnOfUnlockedHandlebars: settings.warnOfUnlockedHandlebars,
-            autoUnlock: _automaticActionsAllowed && (settingsTargetScooter?.autoUnlock ?? false),
+            autoUnlock: _automaticActionsAllowed && autoUnlock,
             autoUnlockPaused: keylessPaused,
             autoUnlockThreshold: settings.autoUnlockThreshold,
             optionalAuth: settings.optionalAuth,
@@ -249,6 +257,8 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
       decodeDestination: NavDestination.fromJson,
       changed: notifyListeners,
       failed: (error, stack) => log.warning('Pending navigation dispatch failed', error, stack),
+      dispatched: (scooterId, destination, via) => logNavigationEvent(scooterId, destination, via,
+          favorites: savedScooters[scooterId]?.cachedDestinations ?? const <NavDestination>[]),
     );
     runtime = ScooterRuntime<SavedScooter>(
         session: _session,
@@ -268,13 +278,14 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
         readLocation: _readLocation,
         saveLocation: (id, position) => savedScooters[id]?.lastLocation = position,
         publishDisconnected: () => state = ScooterState.disconnected,
-        automaticConnectionAllowed: () => !_connectionsPaused,
+        automaticConnectionAllowed: () => _connectsByItself,
+        manualTargetElapsed: manualTargetElapsed,
         deviceFromId: _deviceFromId);
     if (!_runtimeInitialized) return;
     runtime.initialize().then((_) => unawaited(migrateKeylessSettings()));
     if (!isInBackgroundService) WidgetsBinding.instance.addObserver(this);
     rssiTimer = _liveActions.rssiTimer;
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (_variant.watchCompanion && (Platform.isAndroid || Platform.isIOS)) {
       _companion = WearableBridge(_executeCompanion);
       addListener(_scheduleCompanionSnapshot);
       _scheduleCompanionSnapshot();
@@ -331,7 +342,64 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
     });
   }
 
+  void _removeSplashScreen() => Future.delayed(const Duration(milliseconds: 1500), FlutterNativeSplash.remove);
+
   Future<SavedScooter?> getMostRecentScooter() => runtime.getMostRecentScooter();
+
+  // --- Activity log readings ------------------------------------------------
+
+  /// Scooter readings logged with a lock or unlock, for the yearly recap.
+  /// Reading starts right away so the values belong to the event. Null for
+  /// other events, once the phone is on another scooter, or while activity
+  /// logging is off (then nothing is read at all).
+  Future<EventReadings?>? _readingsFor(EventType kind, String scooterId) {
+    if (kind != EventType.lock && kind != EventType.unlock) return null;
+    if (currentScooterId != scooterId) return null;
+    final firmware = _telemetry.identity;
+    final cycles1 = _telemetry.battery.primaryCycles;
+    final cycles2 = _telemetry.battery.secondaryCycles;
+    final nrf = kind == EventType.unlock ? firmware.nrfVersion : null;
+    final system = kind == EventType.unlock ? firmware.imxVersion : null;
+    // The trip counter is only worth an extended command at the end of a ride.
+    final wantsTrip = kind == EventType.lock && firmware.supportsTripCounter == true;
+    // The caches below are shared across connections; only fall back to them
+    // while the connection this event happened on is still the current one.
+    final sameConnection = _telemetry.connectionGuard();
+    bool same() => currentScooterId == scooterId && sameConnection();
+    return () async {
+      if (!await StatisticsHelper().isEventLoggingEnabled()) return null;
+      // Both reads run at once; handlers are attached now so a failure while
+      // the other is still pending is never an unhandled error.
+      final odometer =
+          _telemetry.readOdometer().timeout(const Duration(seconds: 3), onTimeout: () => null).catchError((Object e) {
+        log.fine('Odometer not logged: $e');
+        return null;
+      });
+      final trip = wantsTrip
+          ? refreshTripCounter().timeout(const Duration(seconds: 5), onTimeout: () => null).catchError((Object e) {
+              log.fine('Trip counter not logged: $e');
+              return null;
+            })
+          : Future<TripCounterSnapshot?>.value();
+      var meters = await odometer;
+      var counter = await trip;
+      if (same()) {
+        meters ??= firmware.odometerMeters;
+        if (wantsTrip) counter ??= _telemetry.tripCounter;
+      }
+      return EventReadings(
+        odometerMeters: meters != null && meters > 0 ? meters : null,
+        cycles1: cycles1,
+        cycles2: cycles2,
+        nrfVersion: nrf,
+        systemVersion: system,
+        trip: counter == null
+            ? null
+            : LoggedTrip(
+                meters: counter.distanceMeters, seconds: counter.ridingSeconds, resetAt: counter.lastReset?.dateTime),
+      );
+    }();
+  }
 
   void updateScooterPing(String id) async {
     if (demoMode) {
@@ -571,12 +639,140 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   bool? get seatClosed => vehicle.seatClosed;
   bool? get handlebarsLocked => vehicle.handlebarsLocked;
 
-  /// Which slots have a battery in them, drained or not.
-  ({bool primary, bool secondary}) get batteriesInstalled => (
-        primary: battery.primaryPresent == true || (battery.primarySOC ?? 0) > 0,
-        secondary: battery.secondaryPresent == true || (battery.secondarySOC ?? 0) > 0,
-      );
   bool? get navigationActive => vehicle.navigationActive;
+
+  // CLOUD
+
+  /// Control through Sunshine. Null in the background isolate, which has no
+  /// part in it: [state] and [connected] always speak of Bluetooth alone.
+  CloudControl? get cloud => _cloud;
+  CloudControl? _cloud;
+
+  void attachCloud(CloudControl cloud) {
+    _cloud = cloud..addListener(_cloudChanged);
+    cloud.follow(demoMode ? null : selectedScooterId);
+    unawaited(cloud.initialize());
+  }
+
+  /// The selected scooter as Sunshine reaches it, whether or not Bluetooth is
+  /// connected too.
+  CloudScooter? get cloudScooter => _cloud?.reachable;
+
+  /// The same, but only while it is the one way to reach the scooter.
+  CloudScooter? get remote => connected ? null : cloudScooter;
+
+  /// True if Bluetooth has no part in the selected scooter.
+  bool get cloudOnly => SavedScooter.isCloudOnly(selectedScooterId ?? '');
+
+  /// Whether the rider has chosen such a scooter, which then stays selected.
+  bool _cloudOnlyChosen = false;
+
+  void _chooseCloudOnly(String? id) {
+    if (id == null && !_cloudOnlyChosen) return;
+    _cloudOnlyChosen = id != null;
+    store.preferredId = id;
+  }
+
+  List<String> get _bluetoothIds => [...savedScooters.keys.where((id) => !SavedScooter.isCloudOnly(id))];
+
+  bool get _connectsByItself =>
+      !_connectionsPaused && !_cloudOnlyChosen && (savedScooters.isEmpty || _bluetoothIds.isNotEmpty);
+
+  /// Saves and selects [scooter], to be controlled without Bluetooth.
+  Future<void> addFromCloud(CloudScooter scooter) async {
+    final saved = SavedScooter.fromCloud(scooter);
+    store.scooters[saved.id] = saved;
+    await store.save();
+    await _cloud?.linkTo(saved.id, scooter);
+    await _cloud?.setEnabled(true);
+    _selectCloudOnly(saved.id);
+    updateBackgroundService({"updateSavedScooters": true});
+  }
+
+  void _selectCloudOnly(String id) {
+    _session.release();
+    state = ScooterState.disconnected;
+    _chooseCloudOnly(id);
+    _showCachedScooter(savedScooters[id]);
+  }
+
+  /// The selected scooter over Bluetooth, or else as Sunshine reports it.
+  ShownScooter get shown {
+    final remote = this.remote;
+    if (remote == null) {
+      return (
+        reachable: connected,
+        state: !cloudOnly
+            ? state
+            : _cloud?.connecting == true
+                ? null
+                : ScooterState.disconnected,
+        vehicleState: vehicleState,
+        powerState: powerState,
+        seatClosed: seatClosed,
+        handlebarsLocked: handlebarsLocked,
+        blinkers: blinkers,
+      );
+    }
+    return (
+      reachable: true,
+      state: remote.state ?? ScooterState.unknown,
+      vehicleState: remote.vehicleState,
+      powerState: remote.powerState,
+      seatClosed: remote.seatClosed,
+      handlebarsLocked: remote.handlebarsLocked,
+      blinkers: (
+        left: remote.blinkers == 'left' || remote.blinkers == 'both',
+        right: remote.blinkers == 'right' || remote.blinkers == 'both',
+      ),
+    );
+  }
+
+  /// Which slots have a battery in them, drained or not.
+  ({bool primary, bool secondary}) get batteriesInstalled {
+    final remote = this.remote;
+    final (primary, secondary) = remote == null
+        ? (battery.primaryPresent, battery.secondaryPresent)
+        : (remote.primaryPresent, remote.secondaryPresent);
+    return (
+      primary: primary == true || (battery.primarySOC ?? 0) > 0,
+      secondary: secondary == true || (battery.secondarySOC ?? 0) > 0,
+    );
+  }
+
+  void _cloudChanged() {
+    _keepCloudReport();
+    notifyListeners();
+  }
+
+  /// Saves what Sunshine has heard since Bluetooth was last connected.
+  void _keepCloudReport() {
+    final report = _cloud?.report;
+    final scooter = savedScooters[selectedScooterId];
+    final reportedAt = report?.reportedAt;
+    if (report == null || reportedAt == null || scooter == null) return;
+    if (demoMode || connected || _session.hasPendingConnectionAttempt) return;
+    final now = DateTime.now();
+    final at = reportedAt.isAfter(now) ? now : reportedAt.toLocal();
+    if (!at.isAfter(scooter.lastPing)) return;
+    scooter.lastPing = at;
+    scooter.lastPrimarySOC = report.primarySOC ?? scooter.lastPrimarySOC;
+    scooter.lastSecondarySOC = report.secondarySOC ?? scooter.lastSecondarySOC;
+    scooter.lastCbbSOC = report.cbbSOC ?? scooter.lastCbbSOC;
+    scooter.lastAuxSOC = report.auxSOC ?? scooter.lastAuxSOC;
+    scooter.handlebarsLocked = report.handlebarsLocked ?? scooter.handlebarsLocked;
+    if (report.location case final location? when location != scooter.lastLocation) scooter.lastLocation = location;
+    _presentCachedScooter(scooter);
+    _telemetry.refetchCache(_cachedTelemetry(scooter));
+    updateBackgroundService({"updateSavedScooters": true});
+  }
+
+  /// The cloud follows whichever scooter is selected.
+  @override
+  void notifyListeners() {
+    _cloud?.follow(demoMode ? null : selectedScooterId);
+    super.notifyListeners();
+  }
 
   // Read-only total distance reported by Librescoot, in metres.
   int? get odometerMeters => identity.odometerMeters;
@@ -727,9 +923,10 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   /// continuous BLE scan.
   Future<void> refreshScooterPresence() async {
     if (_presenceScanRunning || scanning || connectingScooterId != null) return;
+    final ids = _bluetoothIds;
+    if (ids.isEmpty) return;
     _presenceScanRunning = true;
     try {
-      final ids = savedScooters.keys.toList();
       final inRange = await scanner.idsInRange(ids, settle: const Duration(seconds: 2));
       final current = currentScooterId;
       if (current != null) inRange.add(current);
@@ -794,11 +991,14 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
     );
   }
 
+  /// A scooter without Bluetooth is only selected.
   Future<void> connectToScooterId(
     String id, {
     bool automatic = false,
     int? expectedIntentGeneration,
   }) async {
+    if (SavedScooter.isCloudOnly(id)) return _selectCloudOnly(id);
+    if (!automatic) _chooseCloudOnly(null);
     if (!automatic && _connectionsPaused) await setConnectionsPaused(false);
     return _session.connectToScooterId(
       id,
@@ -830,10 +1030,17 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
 
   Future<void> pauseConnections() => setConnectionsPaused(true);
 
-  void start({bool restart = true}) => runtime.start(restart: restart);
+  void start({bool restart = true}) {
+    if (cloudOnly) {
+      // Bluetooth, which may have nothing to start here, usually does this.
+      _removeSplashScreen();
+      unawaited(_cloud?.refresh());
+    }
+    runtime.start(restart: restart);
+  }
 
   void startAutoRestart({String? targetScooterId}) {
-    if (!_connectionsPaused) _session.startAutoRestart(targetScooterId: targetScooterId);
+    if (_connectsByItself) _session.startAutoRestart(targetScooterId: targetScooterId);
   }
 
   void stopAutoRestart({bool clearManualTarget = true}) =>
@@ -848,6 +1055,7 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   /// saved scooters once, so the switch from global to per-scooter does not
   /// silently turn anything off.
   Future<void> migrateKeylessSettings() async {
+    if (!_variant.keylessPerScooter) return;
     try {
       await _migrateKeylessSettings();
     } catch (e, stack) {
@@ -870,9 +1078,13 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   }
 
   void setAutoUnlock(bool enabled) {
-    final scooter = settingsTargetScooter;
-    if (scooter == null) return;
-    scooter.autoUnlock = enabled;
+    if (_variant.keylessPerScooter) {
+      final scooter = settingsTargetScooter;
+      if (scooter == null) return;
+      scooter.autoUnlock = enabled;
+    } else {
+      unawaited(settings.setAutoUnlock(enabled));
+    }
     // The ambiguity guard has to follow the setting that just changed.
     if (!demoMode) unawaited(refreshAutoUnlockAmbiguity(force: true));
     notifyListeners();
@@ -895,20 +1107,29 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   }
 
   void setOpenSeatOnUnlock(bool enabled) {
-    final scooter = settingsTargetScooter;
-    if (scooter == null) return;
-    scooter.openSeatOnUnlock = enabled;
+    if (_variant.keylessPerScooter) {
+      final scooter = settingsTargetScooter;
+      if (scooter == null) return;
+      scooter.openSeatOnUnlock = enabled;
+    } else {
+      unawaited(settings.setOpenSeatOnUnlock(enabled));
+    }
     notifyListeners();
   }
 
   void setHazardLocking(bool enabled) {
-    final scooter = settingsTargetScooter;
-    if (scooter == null) return;
-    scooter.hazardLocking = enabled;
+    if (_variant.keylessPerScooter) {
+      final scooter = settingsTargetScooter;
+      if (scooter == null) return;
+      scooter.hazardLocking = enabled;
+    } else {
+      unawaited(settings.setHazardLocking(enabled));
+    }
     notifyListeners();
   }
 
-  bool get autoUnlock => settingsTargetScooter?.autoUnlock ?? false;
+  bool get autoUnlock =>
+      _variant.keylessPerScooter ? settingsTargetScooter?.autoUnlock ?? false : settings.autoUnlock;
 
   /// True while proximity unlocking is suspended for the target scooter. The
   /// keyless setting itself is unchanged.
@@ -942,8 +1163,10 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   }
 
   int get autoUnlockThreshold => _demoAutoUnlockThreshold ?? settings.autoUnlockThreshold;
-  bool get openSeatOnUnlock => settingsTargetScooter?.openSeatOnUnlock ?? false;
-  bool get hazardLocking => settingsTargetScooter?.hazardLocking ?? false;
+  bool get openSeatOnUnlock =>
+      _variant.keylessPerScooter ? settingsTargetScooter?.openSeatOnUnlock ?? false : settings.openSeatOnUnlock;
+  bool get hazardLocking =>
+      _variant.keylessPerScooter ? settingsTargetScooter?.hazardLocking ?? false : settings.hazardLocking;
 
   bool get _autoUnlockAmbiguous {
     final count = _autoUnlockScootersInRange;
@@ -958,8 +1181,7 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
       _autoUnlockScootersInRange = 0;
       return;
     }
-    final scooter = settingsTargetScooter;
-    if (scooter == null || !scooter.autoUnlock) {
+    if (!autoUnlock) {
       // Re-enabling must wait for a fresh scan rather than reuse this answer.
       _autoUnlockScootersInRange = null;
       _autoUnlockAmbiguityDueAt = null;
@@ -970,7 +1192,9 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
     if (_ambiguityScanRunning) return;
     _ambiguityScanRunning = true;
     try {
-      final watching = savedScooters.values.where((s) => s.autoUnlock).map((s) => s.id).toList();
+      final watching = _bluetoothIds
+          .where((id) => !_variant.keylessPerScooter || savedScooters[id]?.autoUnlock == true)
+          .toList();
       // A single auto-unlock scooter cannot be mistaken for another one.
       final inRange = watching.length < 2 ? watching.toSet() : await scanner.idsInRange(watching, requireComplete: true);
       final connected = currentScooterId;
@@ -1027,22 +1251,32 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
   /// service re-arms it as usual once the scooter is parked again.
   Future<void> disarmAlarm() => actions.disarmAlarm();
   Future<void> blink({required bool left, required bool right}) async {
-    final generation = ++_blinkerCommandGeneration;
-    final previousLeft = _blinkerLeft;
-    final previousRight = _blinkerRight;
-    _blinkerLeft = left;
-    _blinkerRight = right;
-    notifyListeners();
+    // Shown right away and taken back if it does not reach the scooter.
+    final previous = blinkers;
+    final command = _showBlinkers(left, right);
     try {
       await actions.blink(left: left, right: right);
     } catch (_) {
-      if (generation == _blinkerCommandGeneration) {
-        _blinkerLeft = previousLeft;
-        _blinkerRight = previousRight;
-        notifyListeners();
-      }
+      if (command == _blinkerCommand) _showBlinkers(previous.left, previous.right);
       rethrow;
     }
+  }
+
+  // The blinkers as last set from the app. They count only for as long as the
+  // connection they were set on lasts.
+  ({bool left, bool right}) _blinkers = (left: false, right: false);
+  Object? _blinkersConnection;
+  int _blinkerCommand = 0;
+  ({bool left, bool right}) get blinkers =>
+      connected && identical(_blinkersConnection, connectionToken) ? _blinkers : (left: false, right: false);
+
+  int _showBlinkers(bool left, bool right) {
+    if (blinkers != (left: left, right: right)) {
+      _blinkers = (left: left, right: right);
+      _blinkersConnection = connectionToken;
+      notifyListeners();
+    }
+    return ++_blinkerCommand;
   }
 
   Future<void> hazard({int times = 1}) => actions.hazard(times: times);
@@ -1103,6 +1337,14 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
           'openseat' => runtime.prepareExplicitAction(EventType.openSeat),
           _ => Future.value(null),
         };
+  Future<WidgetActionDispatch?> prepareTaskerAction(String actionName) => demoMode
+      ? Future.value(null)
+      : switch (actionName) {
+          'lock' => runtime.prepareExplicitAction(EventType.lock, source: EventSource.tasker),
+          'unlock' => runtime.prepareExplicitAction(EventType.unlock, source: EventSource.tasker),
+          'openseat' => runtime.prepareExplicitAction(EventType.openSeat, source: EventSource.tasker),
+          _ => Future.value(null),
+        };
   Future<bool> attemptLatestAutoConnection() => demoMode ? Future.value(false) : runtime.attemptLatestAutoConnection();
 
   Future<void> refetchSavedScooters() => demoMode ? Future.value() : runtime.refetchSavedScooters();
@@ -1131,7 +1373,16 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
       }
       return;
     }
-    await runtime.forgetSavedScooter(id);
+    final wasChosen = _cloudOnlyChosen && selectedScooterId == id;
+    await runtime.forgetSavedScooter(id, hasBluetooth: !SavedScooter.isCloudOnly(id));
+    if (savedScooters.containsKey(id)) return;
+    await _cloud?.unlink(id);
+    if (wasChosen) _chooseCloudOnly(null);
+    if (!_connectsByItself) {
+      stopAutoRestart();
+    } else if (wasChosen && savedScooters.isNotEmpty) {
+      startAutoRestart();
+    }
   }
 
   // Keep the public fire-and-forget API; shared runtime owns mutation/selection.
@@ -1154,7 +1405,7 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
         if (isMostRecent) scooterName = name;
         updateBackgroundService({
           "updateSavedScooters": true,
-          if (isMostRecent) "scooterName": name,
+          if (isMostRecent && !SavedScooter.isCloudOnly(id ?? '')) "scooterName": name,
         });
       },
     );
@@ -1176,6 +1427,10 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
         "Attempted to recolor scooter, but no ID was given and we're not connected to anything!",
       ),
       publish: (isMostRecent) {
+        if (SavedScooter.isCloudOnly(id ?? '')) {
+          if (isMostRecent) identity.color = color;
+          return updateBackgroundService({"updateSavedScooters": true});
+        }
         if (isMostRecent) scooterColor = color;
         updateBackgroundService({
           "updateSavedScooters": true,
@@ -1210,6 +1465,7 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _cloud?.dispose();
     _companion?.dispose();
     removeListener(_scheduleCompanionSnapshot);
     runtime.dispose();
@@ -1234,6 +1490,7 @@ class ScooterService with ChangeNotifier, WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _cloud?.setInForeground(state == AppLifecycleState.resumed || state == AppLifecycleState.inactive);
     if (demoMode) return;
     if (state != AppLifecycleState.resumed) {
       runtime.didChangeAppLifecycleState(state);
@@ -1425,6 +1682,8 @@ class _ServiceTelemetryEffects implements ScooterTelemetryEffects {
 
   @override
   void aggregateTransition(ScooterState? previous, ScooterState? next) {
+    // The scooter turns its blinkers off as it goes to stand-by.
+    if (next == ScooterState.standby && previous != next) service._showBlinkers(false, false);
     service._rearmKeylessOnPark(previous, next);
     service.actions.aggregateTransition(previous, next);
   }
@@ -1437,7 +1696,12 @@ class _ServiceActionEffects implements ScooterActionEffects {
   _ServiceActionEffects(this.service);
   final ScooterService service;
   @override
-  void acknowledged(ActionEvent event) => acknowledgeAppAction(event);
+  void blinked(bool left, bool right) => service._showBlinkers(left, right);
+
+  @override
+  void acknowledged(ActionEvent event) =>
+      acknowledgeAppAction(event, readings: service._readingsFor(event.kind, event.scooterId));
+
   @override
   void handlebarWarning(HandlebarWarning warning) {
     service.log.warning(
@@ -1481,7 +1745,7 @@ class _ServiceActionEffects implements ScooterActionEffects {
   void failed(Object error, StackTrace stack) => service.log.warning('Action effect failed', error, stack);
 }
 
-void acknowledgeAppAction(ActionEvent event) {
+void acknowledgeAppAction(ActionEvent event, {Future<EventReadings?>? readings}) {
   if (event.kind == EventType.lock || event.kind == EventType.unlock) HapticFeedback.heavyImpact();
   StatisticsHelper().logEvent(
       eventType: event.kind,
@@ -1489,5 +1753,6 @@ void acknowledgeAppAction(ActionEvent event) {
       source: event.source,
       soc1: event.primarySOC,
       soc2: event.secondarySOC,
+      readings: readings,
       location: event.location == null ? null : LatLng(event.location!.latitude, event.location!.longitude));
 }

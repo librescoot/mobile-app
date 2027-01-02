@@ -18,8 +18,10 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../app_variant.dart';
 import '../domain/scooter_keyless_distance.dart';
 import '../scooter_service.dart';
+import '../service/online_places.dart';
 
 class LogHelper {
   // Private constructor
@@ -279,12 +281,12 @@ Settings:
       autoUnlockDistance = ${ScooterKeylessDistance.fromThreshold(service.autoUnlockThreshold)}
       openSeatOnUnlock = ${service.openSeatOnUnlock}
       hazardLocking = ${service.hazardLocking}
-      osmConsent = ${await prefs.getBool("osmConsent") ?? false}
+      osmConsent = ${await onlinePlacesAllowed(prefs)}
       seasonal = ${await prefs.getBool("seasonal") ?? true}
 Saved scooter count: ${service.savedScooters.length}
 ''',
             subject: FlutterI18n.translate(context, "report_subject"),
-            recipients: ['app-support@librescoot.org'],
+            recipients: [AppVariant.current.supportMail],
             attachmentPaths: [logFile.path],
             isHTML: false,
           );

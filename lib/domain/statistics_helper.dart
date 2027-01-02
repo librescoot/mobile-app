@@ -1,7 +1,11 @@
 import 'package:geolocator/geolocator.dart';
 import 'package:logging/logging.dart';
 import 'package:scooter_flutter/activity_store.dart';
-export 'package:scooter_flutter/activity_store.dart' show LogEntry, EventType, EventSource;
+
+import '../app_variant.dart';
+
+export 'package:scooter_flutter/activity_store.dart'
+    show LogEntry, EventType, EventSource, EventReadings, LoggedTrip, LoggedDestination, NavigationDispatch;
 
 class StatisticsHelper extends ActivityStore {
   StatisticsHelper._internal() : super(
@@ -17,6 +21,10 @@ class StatisticsHelper extends ActivityStore {
   );
   static final StatisticsHelper _instance = StatisticsHelper._internal();
   factory StatisticsHelper() => _instance;
+
+  @override
+  Future<bool> isEventLoggingEnabled() async =>
+      !AppVariant.current.activityLogOptional || await super.isEventLoggingEnabled();
 
   Future<void> addDemoLogs() async {
     await pendingWrites; // ensure previous writes are flushed

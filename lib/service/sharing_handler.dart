@@ -9,11 +9,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_sharing_intent/model/sharing_file.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../app_variant.dart';
 import '../domain/location_url_parser.dart';
 import '../domain/nav_destination.dart';
 import '../geo_helper.dart';
-import 'package:unustasis/ui/screens/navigation_screen.dart';
 import '../scooter_service.dart';
+import 'online_places.dart';
 
 final _log = Logger('SharingHandler');
 
@@ -26,7 +27,11 @@ class SharingHandler with WidgetsBindingObserver {
   /// Guards against concurrent/duplicate processing.
   bool _processing = false;
 
-  SharingHandler({required this.navigatorKey, required this.service});
+  SharingHandler({required this.navigatorKey, required this.service, required this.navigationScreen});
+
+  /// The screen that shows a shared place for the rider to confirm, or lets
+  /// them search for it.
+  final Widget Function(NavDestination? destination) navigationScreen;
 
   void init() {
     WidgetsBinding.instance.addObserver(this);
@@ -116,7 +121,7 @@ class SharingHandler with WidgetsBindingObserver {
       }
 
       final prefs = SharedPreferencesAsync();
-      final allowOnlineGeocoding = await prefs.getBool("osmConsent") == true;
+      final allowOnlineGeocoding = await onlinePlacesAllowed(prefs);
       final parsed = await LocationUrlParser.parse(
         sharedText,
         allowOnlineGeocoding: allowOnlineGeocoding,
@@ -169,15 +174,13 @@ class SharingHandler with WidgetsBindingObserver {
     final nav = navigatorKey.currentState;
     if (nav == null) return;
 
-    // Pop any existing NavigationScreen so we always get a fresh instance
+    // Pop any existing navigation screen so we always get a fresh instance
     // that shows the confirmation dialog for the new destination.
     nav.popUntil((route) => route.settings.name != 'navigation');
     nav.push(
       MaterialPageRoute(
         settings: const RouteSettings(name: 'navigation'),
-        builder: (context) => NavigationScreen(
-          initialDestination: initialDestination,
-        ),
+        builder: (context) => navigationScreen(initialDestination),
       ),
     );
   }
@@ -200,7 +203,7 @@ class SharingHandler with WidgetsBindingObserver {
             onPressed: () {
               Navigator.of(ctx).pop();
               launchUrl(
-                Uri.parse("https://librescoot.org/handbook/getting-started.html"),
+                Uri.parse(AppVariant.current.librescootHelp),
                 mode: LaunchMode.externalApplication,
               );
             },

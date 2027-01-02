@@ -114,9 +114,7 @@ class _ControlSheetState extends State<ControlSheet> with TickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
-    final blinkers = context.select<ScooterService, ({bool left, bool right})>(
-      (service) => (left: service.blinkerLeft, right: service.blinkerRight),
-    );
+    final blinkers = context.select<ScooterService, ({bool left, bool right})>((service) => service.blinkers);
     final blinkerMode = switch (blinkers) {
       (left: true, right: true) => BlinkerMode.hazard,
       (left: true, right: false) => BlinkerMode.left,

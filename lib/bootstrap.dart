@@ -11,12 +11,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences/util/legacy_to_async_migration_util.dart';
 
 import 'app.dart';
+import 'app_variant.dart';
 import 'background/bg_service.dart';
-import 'background/tasker_bridge.dart';
 import 'background/widget_handler.dart';
 import 'domain/log_helper.dart';
 import 'flutter/blue_plus_mockable.dart';
 import 'scooter_service.dart';
+import 'service/cloud_control.dart';
 import 'ui/widgets/scooter_3d/scooter_3d_engine.dart';
 import 'ui/widgets/scooter_3d/scooter_3d_visual.dart';
 
@@ -33,7 +34,7 @@ Future<void> bootstrap() async {
     ),
   );
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  await HomeWidget.setAppGroupId("group.com.librescoot.app");
+  await HomeWidget.setAppGroupId(AppVariant.current.appGroup);
 
   Locale? savedLocale;
 
@@ -41,7 +42,6 @@ Future<void> bootstrap() async {
 
   final asyncPreferences = SharedPreferencesAsync();
   await asyncPreferences.remove('batteryTracker.v1');
-  await syncTaskerBackgroundScanSetting(await asyncPreferences.getBool('backgroundScan') ?? false);
   final String? localeString = await asyncPreferences.getString('savedLocale');
   if (localeString != null) {
     Logger("Main").fine("Saved locale: $localeString");
@@ -68,10 +68,11 @@ Future<void> bootstrap() async {
   setupWidget();
 
   runApp(ChangeNotifierProvider(
-      create: (context) => ScooterService(
-            FlutterBluePlusMockable(),
-            connectionsPaused: connectionsPaused,
-          ),
+      create: (context) {
+        final service = ScooterService(FlutterBluePlusMockable(), connectionsPaused: connectionsPaused);
+        if (AppVariant.current.cloudControl) service.attachCloud(CloudControl());
+        return service;
+      },
       child: EasyDynamicThemeWidget(
         child: MyApp(
           savedLocale: savedLocale,

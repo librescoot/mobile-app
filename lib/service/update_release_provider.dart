@@ -5,7 +5,7 @@ import 'package:scooter_flutter/update_controller.dart';
 
 import 'secure_http.dart';
 
-/// Librescoot distribution policy. Asset URLs remain those supplied by its
+/// The Librescoot firmware distribution. Asset URLs remain those supplied by its
 /// release index (not rewritten to a different host or channel).
 class AppUpdateReleaseProvider implements UpdateReleaseProvider {
   static const releasesBase = 'https://downloads.librescoot.org/releases';

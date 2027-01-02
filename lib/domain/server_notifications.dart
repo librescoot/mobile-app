@@ -9,11 +9,11 @@
 /// `title` and `body`:
 ///
 /// * `app-id`   - exact match against `PackageInfo.packageName`, the application id or
-///                bundle id (`org.librescoot.mobile.unu`, plus the `.debug` and
-///                `.profile` suffixes on Android). A pattern ending in `*` matches every
-///                application id with that prefix, so one entry covers all build types.
-///                Takes precedence over `branch`, which only exists for feeds published
-///                before app ids.
+///                bundle id (`org.librescoot.mobile.unu` or `de.freal.unustasis`, plus the
+///                `.debug` and `.profile` suffixes on Android). A pattern ending in `*`
+///                matches every application id with that prefix, so one entry covers all
+///                build types. Takes precedence over `branch`, which only exists for
+///                feeds published before app ids.
 /// * `branch`   - exact match against `PackageInfo.appName`, the localized display name
 ///                (iOS: "stasis for unu" for Release, "stasis dev" for Debug, "stasis
 ///                profile" for Profile). Prefer `app-id`: a rename or a localized app
@@ -248,7 +248,12 @@ ScopeMatch matchAppId({required Object? value, required String? applicationId}) 
   final current = applicationId;
   if (current == null || current.isEmpty) return ScopeMatch.malformed;
   for (final pattern in wanted) {
-    if (pattern.length < 2) return ScopeMatch.malformed;
+    if (pattern.length < 2 ||
+        (pattern.contains('*') && (pattern.indexOf('*') != pattern.length - 1))) {
+      return ScopeMatch.malformed;
+    }
+  }
+  for (final pattern in wanted) {
     if (pattern.endsWith('*')) {
       if (current.startsWith(pattern.substring(0, pattern.length - 1))) return ScopeMatch.match;
     } else if (pattern == current) {

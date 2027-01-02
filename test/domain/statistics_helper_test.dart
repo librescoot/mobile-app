@@ -14,7 +14,7 @@ import '../support/persistence_fakes.dart';
 // ignore: must_be_immutable
 class _Preferences extends Fake implements SharedPreferencesAsync {
   final values = <String, Object>{};
-  Completer<void>? readGate;
+  Completer<void>? writeGate;
   bool fail = false;
   int writes = 0;
   @override
@@ -25,23 +25,24 @@ class _Preferences extends Fake implements SharedPreferencesAsync {
   }
 
   @override
-  Future<List<String>?> getStringList(String key) async {
-    final snapshot = (values[key] as List<String>?)?.toList();
-    await readGate?.future;
-    return snapshot;
-  }
+  Future<List<String>?> getStringList(String key) async => (values[key] as List<String>?)?.toList();
 
   @override
-  Future<void> setStringList(String key, List<String> value) async {
+  Future<Map<String, Object?>> getAll({Set<String>? allowList}) async => Map.of(values);
+
+  @override
+  Future<Set<String>> getKeys({Set<String>? allowList}) async => values.keys.toSet();
+
+  @override
+  Future<void> setString(String key, String value) async {
+    await writeGate?.future;
     writes++;
     if (fail) throw StateError('disk');
-    values[key] = value.toList();
+    values[key] = value;
   }
 
   @override
-  Future<void> remove(String key) async {
-    values.remove(key);
-  }
+  Future<void> clear({Set<String>? allowList}) async => values.removeWhere((key, _) => allowList!.contains(key));
 }
 
 class _Location extends GeolocatorPlatform {
@@ -111,14 +112,13 @@ void main() {
   });
   test('logEvent completes immediately while FIFO writes await storage', () async {
     helper.locationPermission = false;
-    prefs.readGate = Completer<void>();
+    prefs.writeGate = Completer<void>();
     await helper.logEvent(eventType: EventType.lock);
     await helper.logEvent(eventType: EventType.unlock);
     expect(prefs.writes, 0);
-    prefs.readGate!.complete();
+    prefs.writeGate!.complete();
     await drain();
     expect((await helper.getEventLogs()).map((e) => e.eventType), [EventType.lock, EventType.unlock]);
-    expect(prefs.values.containsKey('eventLogs'), isTrue);
   });
   test('permission is cached and caught location errors still append', () async {
     await helper.logEvent(eventType: EventType.lock);
@@ -141,13 +141,24 @@ void main() {
     helper.locationPermission = false;
     await helper.logEvent(eventType: EventType.lock);
     await drain();
-    prefs.readGate = Completer<void>();
+    prefs.writeGate = Completer<void>();
     await helper.logEvent(eventType: EventType.unlock);
     await drain();
     final clear = helper.clearEventLogs();
-    prefs.readGate!.complete();
+    prefs.writeGate!.complete();
     await clear;
-    expect(prefs.values['eventLogs'], isNull);
+    expect(prefs.values, isEmpty);
+    expect(await helper.getEventLogs(), isEmpty);
+  });
+  test('entries from before each had its own key are still listed, and cleared', () async {
+    helper.locationPermission = false;
+    final old = LogEntry(
+        timestamp: DateTime.utc(2024, 2, 3), eventType: EventType.openSeat, source: EventSource.app, scooterId: 'A');
+    prefs.values['eventLogs'] = [old.toJsonString()];
+    await helper.logEvent(eventType: EventType.lock);
+    await helper.pendingWrites;
+    expect((await helper.getEventLogs()).map((e) => e.eventType), [EventType.openSeat, EventType.lock]);
+    await helper.clearEventLogs();
     expect(await helper.getEventLogs(), isEmpty);
   });
   test('a failed write does not block later enqueues or escape logEvent', () async {

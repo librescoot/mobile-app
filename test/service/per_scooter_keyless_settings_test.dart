@@ -1,6 +1,7 @@
 import 'package:flutter_background_service_platform_interface/flutter_background_service_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:unustasis/app_variant.dart';
 import 'package:unustasis/domain/saved_scooter.dart';
 import 'package:unustasis/flutter/blue_plus_mockable.dart';
 import 'package:unustasis/scooter_service.dart';
@@ -106,5 +107,32 @@ void main() {
     service.setOpenSeatOnUnlock(true);
     expect(service.savedScooters['B']!.openSeatOnUnlock, isTrue);
     expect(service.savedScooters['A']!.openSeatOnUnlock, isFalse);
+  });
+
+  test('with one switch for the app, scooters keep their own settings untouched', () async {
+    AppVariant.debugVariant = AppVariant.stasis;
+    addTearDown(() => AppVariant.debugVariant = null);
+    prefs.values['savedScooters'] = '{"A":{"name":"Alpha","lastPing":1},"B":{"name":"Beta","lastPing":$laterMicros}}';
+    prefs.bools['autoUnlock'] = true;
+    final service = ScooterService(_Ble(), initializeRuntime: false);
+    addTearDown(service.dispose);
+    await service.settings.restore();
+    await service.store.load();
+
+    await service.migrateKeylessSettings();
+    expect(prefs.bools, isNot(contains('scooterSettingsMigrated')));
+    expect(service.autoUnlock, isTrue);
+
+    service.setAutoUnlock(false);
+    service.setOpenSeatOnUnlock(true);
+    service.setHazardLocking(true);
+    await drainPreferenceWrites();
+    expect(service.autoUnlock, isFalse);
+    expect(prefs.bools['autoUnlock'], isFalse);
+    expect(prefs.bools['openSeatOnUnlock'], isTrue);
+    expect(prefs.bools['hazardLocking'], isTrue);
+    for (final scooter in service.savedScooters.values) {
+      expect((scooter.autoUnlock, scooter.openSeatOnUnlock, scooter.hazardLocking), (false, false, false));
+    }
   });
 }

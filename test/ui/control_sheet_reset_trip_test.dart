@@ -23,9 +23,7 @@ class _Service extends ChangeNotifier implements ScooterService {
   @override
   bool connected = true;
   @override
-  bool blinkerLeft = false;
-  @override
-  bool blinkerRight = false;
+  ({bool left, bool right}) blinkers = (left: false, right: false);
   @override
   bool? tripCounterSupported = true;
   int resets = 0;
@@ -39,8 +37,7 @@ class _Service extends ChangeNotifier implements ScooterService {
 
   @override
   Future<void> blink({required bool left, required bool right}) async {
-    blinkerLeft = left;
-    blinkerRight = right;
+    blinkers = (left: left, right: right);
     notifyListeners();
   }
 
@@ -124,7 +121,7 @@ void main() {
   });
 
   testWidgets('restores the selected blinker mode when reopened', (tester) async {
-    final service = _Service()..blinkerLeft = true;
+    final service = _Service()..blinkers = (left: true, right: false);
     addTearDown(service.dispose);
     await _pumpSheet(tester, service);
 

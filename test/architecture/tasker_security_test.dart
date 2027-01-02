@@ -34,8 +34,7 @@ void main() {
     );
     expect(editor, contains('TaskerAuthorization.isTrustedEditor(callingPackage)'));
     expect(editor, contains('TaskerAuthorization.authorize(this@TaskerActionEditActivity, this)'));
-    expect(editor, isNot(contains('FlutterSharedPreferences')));
-    expect(editor, contains('TaskerSettings.backgroundScanEnabled(this)'));
+    expect(editor, contains('getBoolean("flutter.taskerBackgroundScan", false)'));
   });
 
   test('Tasker result codes match the upstream plugin protocol', () {
@@ -48,8 +47,6 @@ void main() {
 
   test('Tasker requests use independent atomic preference entries', () {
     final bridge = source('lib/background/tasker_bridge.dart');
-    expect(bridge, contains('const String pendingTaskerActionPrefix = "pendingTaskerAction."'));
-    expect(bridge, contains('prefs.setString(pendingTaskerActionKey(requestId), entry)'));
     expect(bridge, isNot(contains('pendingWidgetActionRequestId')));
   });
 }

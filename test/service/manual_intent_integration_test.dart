@@ -1099,44 +1099,75 @@ void main() {
     });
   }
 
-  for (final (age, issues) in [(const Duration(seconds: 119), true), (const Duration(seconds: 121), false)]) {
-    test('deferred Tasker unlock ${issues ? 'is retried' : 'expires'} ${age.inSeconds} s after the request', () {
-      fakeAsync((time) {
-        final h = _WidgetHarness(holdA: true);
-        h.service.setManualConnectionTarget('A');
-        h.service.connectToScooterId('A', automatic: true);
-        time.flushMicrotasks();
-        persistTaskerAction('tasker-1', 'unlock');
-        time.flushMicrotasks();
-        background.executeWidgetAction('unlock', requestId: 'tasker-1');
-        time.flushMicrotasks();
-        h.a.connection.complete();
-        time.flushMicrotasks();
-        expect(h.service.connected, isTrue);
-        expect(h.writes('A'), isEmpty);
-        time.elapse(age);
-        background.executeWidgetAction('unlock', requestId: 'tasker-1');
-        time.flushMicrotasks();
-        expect(h.writes('A'), issues ? ['scooter:state unlock'] : isEmpty);
-        late List<PendingTaskerAction> remaining;
-        SharedPreferences.getInstance().then(pendingTaskerActions).then((pending) => remaining = pending);
-        time.flushMicrotasks();
-        expect(remaining, isEmpty);
-        h.dispose();
-        time.elapse(const Duration(seconds: 10));
-      });
-    });
+  /// The answer Tasker gets for the one request queued in [body].
+  String? taskerAnswer(FakeAsync time, String action, {DateTime? queuedAt, void Function()? whileRunning}) {
+    queuePendingAction(PendingAction(action, requestId: 'tasker-1', queuedAt: queuedAt));
+    time.flushMicrotasks();
+    background.drainTaskerActions();
+    time.flushMicrotasks();
+    whileRunning?.call();
+    time.flushMicrotasks();
+    time.elapse(const Duration(seconds: 20));
+    String? answer;
+    bool? waiting;
+    SharedPreferences.getInstance().then((prefs) => answer = prefs.getString('${taskerResultPrefix}tasker-1'));
+    hasPendingActions().then((value) => waiting = value);
+    time.flushMicrotasks();
+    expect(waiting, isFalse);
+    return answer?.substring(answer!.indexOf(':') + 1);
   }
 
-  test('Tasker request without an issue time is never executed', () async {
-    final h = _WidgetHarness();
-    addTearDown(h.dispose);
-    h.service.setManualConnectionTarget('A');
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(pendingTaskerActionKey('tasker-1'), 'unlock');
-    await background.executeWidgetAction('unlock', requestId: 'tasker-1');
-    expect(h.requests, isEmpty);
-    expect(h.writes('A'), isEmpty);
+  test('a Tasker lock reports success only once the scooter is locked', () {
+    fakeAsync((time) {
+      final h = _WidgetHarness();
+      h.service.setManualConnectionTarget('A');
+      final answer = taskerAnswer(time, 'lock', whileRunning: () => h.service.state = ScooterState.standby);
+      expect(h.writes('A'), ['scooter:state lock']);
+      expect(answer, taskerResultOk);
+      h.dispose();
+      time.elapse(const Duration(seconds: 10));
+    });
+  });
+
+  test('a Tasker lock the scooter never confirms is reported as such', () {
+    fakeAsync((time) {
+      final h = _WidgetHarness();
+      h.service.setManualConnectionTarget('A');
+      expect(taskerAnswer(time, 'lock'), taskerResultNotConfirmed);
+      expect(h.writes('A'), ['scooter:state lock']);
+      h.dispose();
+      time.elapse(const Duration(seconds: 10));
+    });
+  });
+
+  test('an old Tasker unlock is dropped without touching the scooter', () {
+    fakeAsync((time) {
+      final h = _WidgetHarness();
+      h.service.setManualConnectionTarget('A');
+      final longAgo = DateTime.now().subtract(const Duration(minutes: 2));
+      expect(taskerAnswer(time, 'unlock', queuedAt: longAgo), isNull);
+      expect(h.requests, isEmpty);
+      expect(h.writes('A'), isEmpty);
+      h.dispose();
+      time.elapse(const Duration(seconds: 10));
+    });
+  });
+
+  test('a Tasker unlock that found no scooter does not run once one appears', () {
+    fakeAsync((time) {
+      final h = _WidgetHarness(holdA: true);
+      h.service.setManualConnectionTarget('A');
+      h.service.connectToScooterId('A', automatic: true);
+      time.flushMicrotasks();
+      expect(taskerAnswer(time, 'unlock'), taskerResultNotConnected);
+      h.a.connection.complete();
+      time.flushMicrotasks();
+      background.drainTaskerActions();
+      time.elapse(const Duration(seconds: 20));
+      expect(h.writes('A'), isEmpty);
+      h.dispose();
+      time.elapse(const Duration(seconds: 10));
+    });
   });
 
   test('widget request without an issue time is never executed', () async {
@@ -1251,19 +1282,12 @@ void main() {
     addTearDown(h.dispose);
     h.service.setManualConnectionTarget('A');
     await h.pending('lock');
-    await persistTaskerAction('tasker-1', 'openseat');
+    await queuePendingAction(PendingAction('openseat', requestId: 'tasker-1'));
 
     await background.executeWidgetAction('lock');
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
     await h.expectPending(null);
-    expect(freshTaskerAction(prefs.getString(pendingTaskerActionKey('tasker-1'))), 'openseat');
-
-    await background.executeWidgetAction('openseat', requestId: 'tasker-1');
-    await prefs.reload();
-    expect(prefs.getString(pendingTaskerActionKey('tasker-1')), isNull);
-    expect(prefs.getString('${taskerResultPrefix}tasker-1')?.split(':').last, taskerResultOk);
-    expect(h.writes('A'), ['scooter:state lock', 'scooter:seatbox open']);
+    expect(h.writes('A'), ['scooter:state lock']);
+    expect((await takePendingActions()).single.action, 'openseat');
   });
 
   for (final action in ['lock', 'unlock', 'openseat']) {

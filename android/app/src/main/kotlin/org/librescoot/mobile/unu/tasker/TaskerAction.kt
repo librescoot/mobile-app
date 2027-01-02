@@ -93,22 +93,6 @@ object TaskerAuthorization {
     }
 }
 
-object TaskerSettings {
-    private const val PREFS = "tasker_settings"
-    private const val BACKGROUND_SCAN = "backgroundScan"
-
-    fun setBackgroundScan(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(BACKGROUND_SCAN, enabled)
-            .apply()
-    }
-
-    fun backgroundScanEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(BACKGROUND_SCAN, false)
-}
-
 /**
  * The actions the plugin offers, mirroring the home screen widget's buttons.
  *

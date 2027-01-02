@@ -4,10 +4,12 @@ import 'package:flutter_i18n/flutter_i18n.dart';
 import 'package:logging/logging.dart';
 import 'package:provider/provider.dart';
 
+import 'app_variant.dart';
 import 'background/widget_handler.dart';
 import 'scooter_service.dart';
 import 'service/sharing_handler.dart';
 import 'ui/screens/home_screen.dart';
+import 'ui/screens/navigation_screen.dart';
 import 'ui/theme/librescoot_theme.dart';
 
 class MyApp extends StatefulWidget {
@@ -56,6 +58,7 @@ class _MyAppState extends State<MyApp> {
       _sharingHandler = SharingHandler(
         navigatorKey: navigatorKey,
         service: service,
+        navigationScreen: (destination) => NavigationScreen(initialDestination: destination),
       );
       _sharingHandler!.init();
       service.addListener(_pushStateToWidget);
@@ -64,7 +67,8 @@ class _MyAppState extends State<MyApp> {
 
   void _pushStateToWidget() {
     final service = _scooterService;
-    if (service == null) return;
+    // The widget speaks Bluetooth, so it stays with the scooter it can reach.
+    if (service == null || service.cloudOnly) return;
     passToWidget(
       connected: service.connected,
       lastPing: service.identity.lastPing,
@@ -85,7 +89,7 @@ class _MyAppState extends State<MyApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: navigatorKey,
-      title: 'Librescoot App for unu',
+      title: AppVariant.current.title,
       theme: buildLibrescootTheme(Brightness.light),
       darkTheme: buildLibrescootTheme(Brightness.dark),
       themeMode: EasyDynamicTheme.of(context).themeMode,
